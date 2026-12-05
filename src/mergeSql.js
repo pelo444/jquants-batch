@@ -1,5 +1,7 @@
 'use strict';
 
+const oracledb = require('oracledb');
+
 /**
  * ステージングテーブルから本番テーブルへのMERGE処理をまとめたモジュール。
  * loadInitial.js / loadDaily.js の両方から使用する。
@@ -1004,6 +1006,190 @@ async function mergeArbitrageBalance(connection) {
 }
 
 
+//------------------------------------------------------------------
+// NBIM(ノルウェー政府年金基金)の日本株保有 (nbim.no の手動取込。ddl/42)
+//------------------------------------------------------------------
+
+/**
+ * 手で決めた対応(scripts/nbim_code_map_manual.csv)を NBIM_CODE_MAP に反映する。
+ * 既に AUTO で入っている名前も MANUAL / NONE で上書きする。
+ *
+ * @param {import('oracledb').Connection} connection
+ * @param {{name: string, code: string|null, method: string, note: string|null}[]} rows
+ * @returns {Promise<number>}
+ */
+async function mergeNbimCodeMapManual(connection, rows) {
+  if (rows.length === 0) return 0;
+  const sql = `
+    MERGE INTO nbim_code_map t
+    USING (SELECT :name AS company_name_en, :code AS code, :method AS match_method, :note AS note FROM dual) s
+    ON (t.company_name_en = s.company_name_en)
+    WHEN MATCHED THEN
+      UPDATE SET t.code = s.code, t.match_method = s.match_method, t.note = s.note, t.updated_at = SYSTIMESTAMP
+    WHEN NOT MATCHED THEN
+      INSERT (company_name_en, code, match_method, note) VALUES (s.company_name_en, s.code, s.match_method, s.note)
+  `;
+  const result = await connection.executeMany(sql, rows, {
+    autoCommit: false,
+    bindDefs: {
+      name: { type: oracledb.STRING, maxSize: 800 },
+      code: { type: oracledb.STRING, maxSize: 40 },
+      method: { type: oracledb.STRING, maxSize: 40 },
+      note: { type: oracledb.STRING, maxSize: 2000 },
+    },
+  });
+  return result.rowsAffected || 0;
+}
+
+/**
+ * NBIMの社名の候補(銘柄コード)を集める副問い合わせ。
+ * 自動照合と、未解決の名前の報告の両方で使う。
+ *
+ * 候補の元は EQUITY_MASTER の今の英語名と、EQUITY_MASTER_HIST の過去の英語名
+ * (2016-08 以降)。過去名も見るのは、2016年の Yahoo Japan Corp のように
+ * 今は社名が変わっている会社を当てるため。
+ *
+ * 点数(sc。小さいほど良い): 厳密なキーで一致 0 / 緩いキーでだけ一致 4、
+ *   今の英語名 0 / 過去の英語名 2、上場中 0 / 上場廃止 1 の合計。
+ */
+const NBIM_CANDIDATES_SQL = `
+  nm AS (
+    SELECT DISTINCT s.company_name_en,
+           REGEXP_REPLACE(s.company_name_en, '/.*$', '') AS base_name
+    FROM nbim_equity_holding_stg s
+    WHERE NOT EXISTS (SELECT 1 FROM nbim_code_map m WHERE m.company_name_en = s.company_name_en)
+  ),
+  nk AS (
+    SELECT company_name_en,
+           fn_nbim_name_key(base_name, 0) AS sk,
+           fn_nbim_name_key(base_name, 1) AS lk
+    FROM nm
+  ),
+  src AS (
+    SELECT code, co_name_en, 0 AS is_hist
+    FROM equity_master
+    WHERE prod_category IN ('011', '013') AND co_name_en IS NOT NULL
+    UNION
+    SELECT code, co_name_en, 1 AS is_hist
+    FROM equity_master_hist
+    WHERE prod_category IN ('011', '013') AND co_name_en IS NOT NULL
+  ),
+  ck AS (
+    SELECT code, is_hist,
+           fn_nbim_name_key(co_name_en, 0) AS sk,
+           fn_nbim_name_key(co_name_en, 1) AS lk
+    FROM src
+  ),
+  g AS (
+    SELECT nk.company_name_en, ck.code,
+           MIN(CASE WHEN ck.sk = nk.sk THEN 0 ELSE 4 END
+               + ck.is_hist * 2
+               + CASE WHEN NVL(em.delisted_flag, 'Y') = 'Y' THEN 1 ELSE 0 END) AS sc
+    FROM nk
+    JOIN ck ON ck.lk = nk.lk
+    LEFT JOIN equity_master em ON em.code = ck.code
+    WHERE nk.lk IS NOT NULL
+    GROUP BY nk.company_name_en, ck.code
+  ),
+  best AS (
+    SELECT g.*, MIN(sc) OVER (PARTITION BY company_name_en) AS best_sc
+    FROM g
+  )
+`;
+
+/**
+ * ステージングにあって NBIM_CODE_MAP に無い名前を、英語名で自動照合して AUTO で入れる。
+ * 一番良い点数の候補がちょうど1つのときだけ入れる。決まらない名前は入れない(未解決として報告する)。
+ *
+ * @param {import('oracledb').Connection} connection
+ * @returns {Promise<number>}
+ */
+async function mergeNbimCodeMapAuto(connection) {
+  const sql = `
+    MERGE INTO nbim_code_map t
+    USING (
+      WITH ${NBIM_CANDIDATES_SQL}
+      SELECT company_name_en, MIN(code) AS code
+      FROM best
+      WHERE sc = best_sc
+      GROUP BY company_name_en
+      HAVING COUNT(*) = 1
+    ) s
+    ON (t.company_name_en = s.company_name_en)
+    WHEN NOT MATCHED THEN
+      INSERT (company_name_en, code, match_method) VALUES (s.company_name_en, s.code, 'AUTO')
+  `;
+  const result = await connection.execute(sql, {}, { autoCommit: false });
+  return result.rowsAffected || 0;
+}
+
+/**
+ * まだ対応が決まっていない名前と、その候補(同点の候補が複数ある場合はすべて)を返す。
+ * 候補が1つも無い名前は code が NULL の1行になる。
+ * 時価は、その名前が出てくる中で一番新しい基準日の値。大きいものから並べる。
+ *
+ * @param {import('oracledb').Connection} connection
+ * @returns {Promise<any[][]>} [company_name_en, as_of_date(文字列), market_value_nok, code, co_name, sc]
+ */
+async function findNbimUnresolved(connection) {
+  const sql = `
+    WITH ${NBIM_CANDIDATES_SQL},
+    latest AS (
+      SELECT company_name_en,
+             MAX(as_of_date) KEEP (DENSE_RANK LAST ORDER BY as_of_date) AS as_of_date,
+             MAX(market_value_nok) KEEP (DENSE_RANK LAST ORDER BY as_of_date) AS market_value_nok
+      FROM nbim_equity_holding_stg
+      GROUP BY company_name_en
+    ),
+    resolved AS (
+      SELECT company_name_en FROM best WHERE sc = best_sc
+      GROUP BY company_name_en HAVING COUNT(*) = 1
+    )
+    SELECT n.company_name_en, TO_CHAR(l.as_of_date, 'YYYY-MM-DD'), l.market_value_nok,
+           b.code, em.co_name, b.sc
+    FROM nm n
+    JOIN latest l ON l.company_name_en = n.company_name_en
+    LEFT JOIN best b ON b.company_name_en = n.company_name_en AND b.sc = b.best_sc
+    LEFT JOIN equity_master em ON em.code = b.code
+    WHERE NOT EXISTS (SELECT 1 FROM resolved r WHERE r.company_name_en = n.company_name_en)
+    ORDER BY l.market_value_nok DESC, n.company_name_en, b.code
+  `;
+  const result = await connection.execute(sql);
+  return result.rows;
+}
+
+/**
+ * ステージングの基準日の分を本表から消して、入れ直す(基準日単位で置き換え)。
+ * MERGE にしないのは、ある基準日のファイルから消えた名前を本表に残さないため。
+ * CODE は NBIM_CODE_MAP から、日本語名はその CODE の今の EQUITY_MASTER.CO_NAME から付ける。
+ *
+ * @param {import('oracledb').Connection} connection
+ * @returns {Promise<{deleted: number, inserted: number}>}
+ */
+async function replaceNbimEquityHolding(connection) {
+  const del = await connection.execute(
+    `DELETE FROM nbim_equity_holding
+     WHERE as_of_date IN (SELECT DISTINCT as_of_date FROM nbim_equity_holding_stg)`,
+    {}, { autoCommit: false }
+  );
+  const ins = await connection.execute(
+    `INSERT INTO nbim_equity_holding (
+       as_of_date, report_year, period_type, company_name_en, co_name_ja, code,
+       market_value_nok, sector, ownership_pct, country, incorporation_country,
+       code_match, src_file)
+     SELECT s.as_of_date, EXTRACT(YEAR FROM s.as_of_date), s.period_type, s.company_name_en,
+            em.co_name, m.code,
+            s.market_value_nok, s.sector, s.ownership_pct, s.country, s.incorporation_country,
+            NVL(m.match_method, 'UNRESOLVED'), s.src_file
+     FROM nbim_equity_holding_stg s
+     LEFT JOIN nbim_code_map m  ON m.company_name_en = s.company_name_en
+     LEFT JOIN equity_master em ON em.code = m.code`,
+    {}, { autoCommit: false }
+  );
+  return { deleted: del.rowsAffected || 0, inserted: ins.rowsAffected || 0 };
+}
+
+
 module.exports = {
   mergeMaster,
   mergeMasterHist,
@@ -1034,5 +1220,11 @@ module.exports = {
 
   // 裁定取引残高 (JPX手動取込。J-Quants由来ではない)
   mergeArbitrageBalance,
+
+  // NBIM 日本株保有 (nbim.no 手動取込。J-Quants由来ではない)
+  mergeNbimCodeMapManual,
+  mergeNbimCodeMapAuto,
+  findNbimUnresolved,
+  replaceNbimEquityHolding,
 };
 
