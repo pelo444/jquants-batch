@@ -20,7 +20,7 @@
 const oracledb = require('oracledb');
 const csvMapper = require('./csvMapper');
 
-const { toStr, toNum, toDateStr, clampText } = csvMapper;
+const { toStr, toNum, toDateStr, clampText, toStrDashNull, squashSpaces } = csvMapper;
 
 /**
  * 自由記述欄(氏名・住所・保有目的等)をclampText()に通す。
@@ -41,6 +41,21 @@ function text(v, maxChars, maxBytes, columnLabel) {
   return clampText(String(v), maxChars, maxBytes, columnLabel);
 }
 
+/**
+ * CLOB列に入れる自由記述欄。空白を詰めるところまではtext()と同じで、切り詰めはしない。
+ *
+ * 大量保有報告書の保有目的・重要提案行為等などは、J-Quantsの仕様にもEDINETの様式にも
+ * 最大文字数の定めが無く、1000文字で切れていたのはアクティビストの書類が多かった
+ * (2026-12-05)。上限を決める根拠が無いのでCLOB(ddl/44)にして全文を残す。
+ * @param {*} v 生値
+ * @returns {string|null}
+ */
+function longText(v) {
+  if (v === null || v === undefined) return null;
+  const s = toStrDashNull(String(v));
+  return s === null ? null : squashSpaces(s);
+}
+
 //------------------------------------------------------------------
 // LARGE_VOLUME_SHAREHOLDER (書類メタ)
 //------------------------------------------------------------------
@@ -59,12 +74,16 @@ const DOC_COLUMNS = [
   'total_shs_ratio',
   'total_shs_ratio_last',
   'total_out_stks',
+  'rpt_oblg_date',
+  'par_doc_id',
 ];
 
 const DOC_VALUE_EXPRESSIONS = [
   null, null, null, null, null,
   "TO_DATE(?, 'YYYY-MM-DD')",
   null, null, null, null, null, null, null, null,
+  "TO_DATE(?, 'YYYY-MM-DD')", // rpt_oblg_date
+  null,                       // par_doc_id
 ];
 
 const DOC_BIND_DEFS = [
@@ -77,11 +96,13 @@ const DOC_BIND_DEFS = [
   { type: oracledb.STRING, maxSize: 40 },                   // sub_time
   { type: oracledb.STRING, maxSize: 20 },                   // large_hldg_type_code
   { type: oracledb.STRING, maxSize: 1600, maxChars: 400 },  // doc_title
-  { type: oracledb.STRING, maxSize: 4000, maxChars: 1000 }, // chg_rsn
+  { type: oracledb.CLOB },                                  // chg_rsn (ddl/44でCLOB)
   { type: oracledb.NUMBER },                                // total_shs_held
   { type: oracledb.NUMBER },                                // total_shs_ratio
   { type: oracledb.NUMBER },                                // total_shs_ratio_last
   { type: oracledb.NUMBER },                                // total_out_stks
+  { type: oracledb.STRING, maxSize: 10 },                   // rpt_oblg_date (TO_DATEに渡す文字列)
+  { type: oracledb.STRING, maxSize: 80 },                   // par_doc_id
 ];
 
 function mapDocRow(doc) {
@@ -95,11 +116,13 @@ function mapDocRow(doc) {
     toStr(doc.SubTime),
     toStr(doc.LargeHldgTypeCode),
     text(doc.DocTitle, 400, 1600, 'DocTitle'),
-    text(doc.ChgRsn, 1000, 4000, 'ChgRsn'),
+    longText(doc.ChgRsn),
     toNum(doc.TotalShsHeld),
     toNum(doc.TotalShsRatio),
     toNum(doc.TotalShsRatioLast),
     toNum(doc.TotalOutStks),
+    toDateStr(doc.RptOblgDate),
+    toStr(doc.ParDocId),
   ];
 }
 
@@ -139,16 +162,16 @@ const HOLDER_BIND_DEFS = [
   { type: oracledb.STRING, maxSize: 40 },                   // hldr_code
   { type: oracledb.STRING, maxSize: 20 },                   // large_hldr_type_code
   { type: oracledb.STRING, maxSize: 800, maxChars: 200 },   // large_hldr_type_raw
-  { type: oracledb.STRING, maxSize: 4000, maxChars: 1000 }, // hldg_purp
-  { type: oracledb.STRING, maxSize: 4000, maxChars: 1000 }, // imp_prop
-  { type: oracledb.STRING, maxSize: 4000, maxChars: 1000 }, // col_agr
+  { type: oracledb.CLOB },                                  // hldg_purp (ddl/44でCLOB)
+  { type: oracledb.CLOB },                                  // imp_prop
+  { type: oracledb.CLOB },                                  // col_agr
   { type: oracledb.NUMBER },                                // shs_held
   { type: oracledb.NUMBER },                                // shs_ratio
   { type: oracledb.NUMBER },                                // shs_ratio_last
   { type: oracledb.NUMBER },                                // own_fund
   { type: oracledb.NUMBER },                                // total_brw
   { type: oracledb.NUMBER },                                // total_other
-  { type: oracledb.STRING, maxSize: 4000, maxChars: 1000 }, // other_brk
+  { type: oracledb.CLOB },                                  // other_brk (ddl/44でCLOB)
   { type: oracledb.NUMBER },                                // total_fund
 ];
 
@@ -162,16 +185,16 @@ function mapHolderRow(docId, hldrSeq, h) {
     toStr(h.HldrCode),
     toStr(h.LargeHldrTypeCode),
     text(h.LargeHldrTypeRaw, 200, 800, 'LargeHldrTypeRaw'),
-    text(h.HldgPurp, 1000, 4000, 'HldgPurp'),
-    text(h.ImpProp, 1000, 4000, 'ImpProp'),
-    text(h.ColAgr, 1000, 4000, 'ColAgr'),
+    longText(h.HldgPurp),
+    longText(h.ImpProp),
+    longText(h.ColAgr),
     toNum(h.ShsHeld),
     toNum(h.ShsRatio),
     toNum(h.ShsRatioLast),
     toNum(h.OwnFund),
     toNum(h.TotalBrw),
     toNum(h.TotalOther),
-    text(h.OtherBrk, 1000, 4000, 'OtherBrk'),
+    longText(h.OtherBrk),
     toNum(h.TotalFund),
   ];
 }

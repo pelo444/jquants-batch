@@ -86,6 +86,8 @@ async function runReadOnlyQuery(sqlText, { maxRows, timeoutMs, binds = [] }) {
     const result = await connection.execute(sql, binds, {
       outFormat: oracledb.OUT_FORMAT_ARRAY,
       maxRows: maxRows + 1,
+      // CLOB列は既定ではLOBオブジェクトで返るので、文字列で受け取る(2026-12-05、ddl/44で大量保有報告書の自由記述欄をCLOBにしたため)
+      fetchTypeHandler: (meta) => (meta.dbType === oracledb.DB_TYPE_CLOB ? { type: oracledb.STRING } : undefined),
     });
     const truncated = result.rows.length > maxRows;
     return {

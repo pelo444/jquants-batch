@@ -520,7 +520,7 @@ SELECT TO_CHAR(l.sub_date, 'YYYY-MM-DD')                        AS sub_date,
        ROUND(l.total_shs_ratio_last * 100, 2)                   AS total_ratio_last_pct,
        h.shs_held,
        l.total_out_stks,
-       SUBSTR(h.hldg_purp, 1, 120)                              AS hldg_purp_head,
+       DBMS_LOB.SUBSTR(h.hldg_purp, 120, 1)                     AS hldg_purp_head,  -- hldg_purpはCLOB(ddl/44)
        l.doc_id
 FROM large_volume_shareholder l
 JOIN large_volume_shareholder_holder h ON h.doc_id = l.doc_id

@@ -70,7 +70,9 @@ CREATE TABLE large_volume_shareholder (
     sub_time              VARCHAR2(10 CHAR),
     large_hldg_type_code  VARCHAR2(5 CHAR)   NOT NULL,
     doc_title             VARCHAR2(400 CHAR),
-    chg_rsn               VARCHAR2(1000 CHAR),
+    rpt_oblg_date         DATE,
+    par_doc_id            VARCHAR2(20 CHAR),
+    chg_rsn               CLOB,               -- 2026-12-05 VARCHAR2(1000 CHAR)からCLOBへ(ddl/44)
     total_shs_held        NUMBER(24,4),
     total_shs_ratio       NUMBER(12,8),
     total_shs_ratio_last  NUMBER(12,8),
@@ -86,12 +88,14 @@ COMMENT ON COLUMN large_volume_shareholder.doc_id               IS 'EDINET書類
 COMMENT ON COLUMN large_volume_shareholder.code                 IS '発行者(保有対象銘柄)の銘柄コード(Code)';
 COMMENT ON COLUMN large_volume_shareholder.edinet_code          IS '発行者のEDINETコード(EdinetCode)。ごく稀に空の書類がある(2026-09-06実データで発覚)ためNULL許容';
 COMMENT ON COLUMN large_volume_shareholder.isr_name              IS '発行者名(IsrName)';
-COMMENT ON COLUMN large_volume_shareholder.doc_type_code        IS '書類種別コード(350=大量保有報告書関連)(DocTypeCode)';
+COMMENT ON COLUMN large_volume_shareholder.doc_type_code        IS '書類種別コード(350=大量保有報告書関連/360=訂正大量保有報告書関連)(DocTypeCode)';
 COMMENT ON COLUMN large_volume_shareholder.sub_date              IS '提出日(SubDate)。取込時はこの日付単位で洗い替えする';
 COMMENT ON COLUMN large_volume_shareholder.sub_time              IS '提出時刻(HH:MM:SS)(SubTime)';
-COMMENT ON COLUMN large_volume_shareholder.large_hldg_type_code IS '大量保有書類種別コード 1=大量保有報告書/2=変更報告書/3=変更報告書(短期大量譲渡)/4=大量保有報告書(特例対象株券等)/5=変更報告書(特例対象株券等)/0=不明(LargeHldgTypeCode)';
+COMMENT ON COLUMN large_volume_shareholder.large_hldg_type_code IS '大量保有書類種別コード 1=大量保有報告書/2=変更報告書/3=変更報告書(短期大量譲渡)/4=大量保有報告書(特例対象株券等)/5=変更報告書(特例対象株券等)/6=訂正報告書/0=不明(LargeHldgTypeCode)';
 COMMENT ON COLUMN large_volume_shareholder.doc_title             IS '書類表題(DocTitle)';
-COMMENT ON COLUMN large_volume_shareholder.chg_rsn               IS '報告義務発生日における変更事由(変更報告書のみ。長文は切り詰め)(ChgRsn)';
+COMMENT ON COLUMN large_volume_shareholder.chg_rsn               IS '報告義務発生日における変更事由(変更報告書のみ)(ChgRsn)。CLOB、切り詰めなし';
+COMMENT ON COLUMN large_volume_shareholder.rpt_oblg_date         IS '報告義務発生日(RptOblgDate)。2026-05-01の制度改正の新旧は提出日ではなくこの日で区分する';
+COMMENT ON COLUMN large_volume_shareholder.par_doc_id            IS '訂正元書類の書類管理番号(ParDocId)。訂正報告書(大量保有書類種別コード6)のみ';
 COMMENT ON COLUMN large_volume_shareholder.total_shs_held        IS '保有株券等の数の合計(株)(TotalShsHeld)';
 COMMENT ON COLUMN large_volume_shareholder.total_shs_ratio       IS '株券等保有割合の合計。小数表現(0.1343=13.43%)(TotalShsRatio)';
 COMMENT ON COLUMN large_volume_shareholder.total_shs_ratio_last  IS '直前の報告書に係る株券等保有割合の合計(変更報告書のみ)(TotalShsRatioLast)';
@@ -116,16 +120,16 @@ CREATE TABLE large_volume_shareholder_holder (
     hldr_code              VARCHAR2(10 CHAR),
     large_hldr_type_code   VARCHAR2(5 CHAR),
     large_hldr_type_raw    VARCHAR2(200 CHAR),
-    hldg_purp              VARCHAR2(1000 CHAR),
-    imp_prop                VARCHAR2(1000 CHAR),
-    col_agr                 VARCHAR2(1000 CHAR),
+    hldg_purp              CLOB,              -- 2026-12-05 VARCHAR2(1000 CHAR)からCLOBへ(ddl/44)
+    imp_prop                CLOB,
+    col_agr                 CLOB,
     shs_held                NUMBER(24,4),
     shs_ratio               NUMBER(12,8),
     shs_ratio_last          NUMBER(12,8),
     own_fund                NUMBER(24,4),
     total_brw               NUMBER(24,4),
     total_other             NUMBER(24,4),
-    other_brk                VARCHAR2(1000 CHAR),
+    other_brk                CLOB,
     total_fund               NUMBER(24,4),
     loaded_at                TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT pk_large_volume_shareholder_holder PRIMARY KEY (doc_id, hldr_seq),
@@ -142,16 +146,16 @@ COMMENT ON COLUMN large_volume_shareholder_holder.hldr_edinet_code     IS '保�
 COMMENT ON COLUMN large_volume_shareholder_holder.hldr_code            IS '保有者の銘柄コード(保有者が上場会社の場合等)(HldrCode)';
 COMMENT ON COLUMN large_volume_shareholder_holder.large_hldr_type_code IS '保有者区分コード 1=個人/2=法人/0=不明(LargeHldrTypeCode)';
 COMMENT ON COLUMN large_volume_shareholder_holder.large_hldr_type_raw  IS '保有者区分の書類記載生値(LargeHldrTypeRaw)';
-COMMENT ON COLUMN large_volume_shareholder_holder.hldg_purp            IS '保有目的(長文は切り詰め)(HldgPurp)';
-COMMENT ON COLUMN large_volume_shareholder_holder.imp_prop             IS '重要提案行為等(長文は切り詰め)(ImpProp)';
-COMMENT ON COLUMN large_volume_shareholder_holder.col_agr              IS '担保契約等重要な契約(長文は切り詰め)(ColAgr)';
+COMMENT ON COLUMN large_volume_shareholder_holder.hldg_purp            IS '保有目的(HldgPurp)。CLOB、切り詰めなし';
+COMMENT ON COLUMN large_volume_shareholder_holder.imp_prop             IS '重要提案行為等(ImpProp)。CLOB、切り詰めなし';
+COMMENT ON COLUMN large_volume_shareholder_holder.col_agr              IS '担保契約等重要な契約(ColAgr)。CLOB、切り詰めなし';
 COMMENT ON COLUMN large_volume_shareholder_holder.shs_held              IS '保有株券等の数(株)(ShsHeld)';
 COMMENT ON COLUMN large_volume_shareholder_holder.shs_ratio             IS '株券等保有割合。小数表現(0.0572=5.72%)(ShsRatio)';
 COMMENT ON COLUMN large_volume_shareholder_holder.shs_ratio_last       IS '直前の報告書に係る株券等保有割合(変更報告書のみ)(ShsRatioLast)';
 COMMENT ON COLUMN large_volume_shareholder_holder.own_fund             IS '取得資金のうち自己資金額(円)(OwnFund)';
 COMMENT ON COLUMN large_volume_shareholder_holder.total_brw            IS '取得資金のうち借入金額計(円)(TotalBrw)';
 COMMENT ON COLUMN large_volume_shareholder_holder.total_other          IS '取得資金のうちその他金額計(円)(TotalOther)';
-COMMENT ON COLUMN large_volume_shareholder_holder.other_brk            IS 'その他金額計の内訳(長文は切り詰め)(OtherBrk)';
+COMMENT ON COLUMN large_volume_shareholder_holder.other_brk            IS 'その他金額計の内訳(OtherBrk)。CLOB、切り詰めなし';
 COMMENT ON COLUMN large_volume_shareholder_holder.total_fund           IS '取得資金合計(円)(TotalFund)';
 COMMENT ON COLUMN large_volume_shareholder_holder.loaded_at            IS '取込日時';
 
@@ -276,8 +280,10 @@ SELECT
     d.edinet_code,
     d.isr_name,
     d.sub_date,
+    d.rpt_oblg_date,
     d.doc_type_code,
     d.large_hldg_type_code,
+    d.par_doc_id,
     d.doc_title,
     d.chg_rsn,
     d.total_shs_held,
@@ -292,6 +298,7 @@ SELECT
     h.large_hldr_type_code,
     h.large_hldr_type_raw,
     h.hldg_purp,
+    h.imp_prop,
     h.shs_held,
     h.shs_ratio,
     h.shs_ratio_last
