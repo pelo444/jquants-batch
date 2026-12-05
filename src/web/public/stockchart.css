@@ -166,3 +166,18 @@
   #profilePanel { width: auto; }
   .stk-chart { padding: 8px 6px 10px; }
 }
+
+/* 終値は太字(2026-12-04) */
+.stk-info .close, .stk-info .close .lbl { font-weight: 700; }
+/* 保有中の平均取得額(出来高の右) */
+.stk-info .holding { padding-left: 10px; border-left: 1px solid var(--border, rgba(0,0,0,.15)); }
+/* 約定日(売買記録)。買い = 緑、売り = 赤茶、同じ足に両方 = 灰 */
+.stk-svg .trade-line { stroke-width: 1; stroke-dasharray: 3 3; shape-rendering: crispEdges; }
+.stk-svg .trade-line.b { stroke: var(--good-mark); }
+.stk-svg .trade-line.s { stroke: var(--critical); }
+.stk-svg .trade-line.mix { stroke: var(--muted); }
+.stk-svg .trade-wash { stroke-width: 1; }
+.stk-svg .trade-wash.b { fill: var(--good-wash); stroke: var(--good-mark); }
+.stk-svg .trade-wash.s { fill: rgba(166,60,40,0.12); stroke: var(--critical); }
+.stk-svg .trade-wash.mix { fill: var(--sel-wash); stroke: var(--muted); }
+.stk-legend .trade-tag { background: var(--good-wash); border-radius: 3px; padding: 0 5px; }

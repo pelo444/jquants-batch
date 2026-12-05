@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>騰落率一覧 | 大福帳</title>
-<link rel="stylesheet" href="/style.css?v=20261115b">
+<link rel="stylesheet" href="/style.css?v=20261204b">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 12L6 7l3 3 5-7' fill='none' stroke='%232a78d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -51,13 +51,27 @@
         <button class="tab" data-target="tag" aria-selected="true" type="button">タグ</button>
         <button class="tab" data-target="code" aria-selected="false" type="button">銘柄コード</button>
         <button class="tab" data-target="sectorChart" aria-selected="false" type="button">33業種のグラフ</button>
+        <button class="tab" data-target="volume" aria-selected="false" type="button">出来高一覧</button>
       </nav>
+      <div id="sectorHead" class="sector-head" hidden>
+        <button class="link" id="secAll" type="button">すべて選ぶ</button>
+        <button class="link" id="secClear" type="button">選択を外す</button>
+      </div>
       <div id="sectorBox" class="sector-grid" hidden></div>
       <div id="tagGroups" class="tag-groups"></div>
       <div id="codeBox" class="code-box" hidden>
         <input type="text" id="codeInput" class="code-input" placeholder="例: 7203, 6758, 8306" autocomplete="off" spellcheck="false">
         <span class="unit">4桁の銘柄コードをカンマ区切りで(285A のような英字入りも可)</span>
         <div class="lookup" data-target="codeInput"></div>
+      </div>
+      <!-- 出来高一覧(2026-12-04): 銘柄ごとの出来高。33業種のチェックで絞る(何も選ばなければ全銘柄) -->
+      <div id="volumeBox" class="volume-box" hidden>
+        <div class="volume-head">
+          <span class="unit">33業種で絞り込み(何も選ばなければ全銘柄)。出来高は起点の翌営業日〜期間末の合計、普段は起点までの20営業日の1日平均です。</span>
+          <button class="link" id="volSecAll" type="button">すべて選ぶ</button>
+          <button class="link" id="volSecClear" type="button">選択を外す</button>
+        </div>
+        <div id="volSectorGrid" class="sector-grid"></div>
       </div>
       <div id="sectorChartBox" class="sector-chart-box" hidden>
         <span class="unit">東証業種別株価指数の期間の騰落率を、高い順に横棒で出します。細い棒はその業種の銘柄の騰落率の中央値、点線は TOPIX の騰落率です。中央値は、期間の最初と最後の営業日に株価がある上場中の銘柄(ETF・REIT 等を除く)で計算します。</span>
@@ -154,6 +168,50 @@
     </p>
   </section>
 
+  <section class="pane" id="paneVolume" hidden>
+    <div class="result-bar">
+      <span class="result-count" id="volCaption"></span>
+      <span class="spacer"></span>
+      <span class="ctl" id="volSpikeCtl">
+        <label class="opt">
+          <input type="checkbox" id="optVolSpike" autocomplete="off">
+          普段の
+        </label>
+        <input type="number" id="volRatio" class="num" min="1" max="100" step="0.5" value="2" title="普段(直前20営業日)の1日平均の何倍以上か">
+        <span class="unit">倍以上だけ</span>
+        <span class="unit" id="volSpikeHint"></span>
+      </span>
+      <span class="ctl">
+        <button class="btn" id="volCsvBtn" type="button">CSV</button>
+      </span>
+    </div>
+    <div class="table-wrap">
+      <table id="volTable">
+        <thead>
+          <tr>
+            <th class="vsortable" data-key="code">コード</th>
+            <th class="vsortable" data-key="name">企業名</th>
+            <th class="vsortable num-col" data-key="volume" aria-sort="descending">出来高</th>
+            <th class="vsortable num-col" data-key="avgVolume" title="期間の1日平均">1日平均</th>
+            <th class="vsortable num-col" data-key="baseAvg" title="起点までの20営業日の1日平均">普段</th>
+            <th class="vsortable num-col" data-key="ratio" title="期間の1日平均 ÷ 普段の1日平均">普段比</th>
+            <th class="vsortable num-col" data-key="turnover" title="期間の売買代金の合計">売買代金(百万円)</th>
+            <th class="vsortable num-col" data-key="changePct">騰落率</th>
+            <th class="vsortable num-col" data-key="p2">期間末</th>
+            <th class="vsortable num-col" data-key="tradingDays">営業日</th>
+            <th class="vsortable" data-key="market">市場</th>
+            <th class="vsortable" data-key="sector33">33業種</th>
+          </tr>
+        </thead>
+        <tbody id="volBody"></tbody>
+      </table>
+    </div>
+    <p class="note">
+      出来高は株式分割・併合を調整済みです(期間末の株数の水準に揃えています)。売買代金は調整していません(分割で変わらないため)。
+      普段比は、普段の営業日が10日未満の銘柄(新規上場など)には出しません。
+    </p>
+  </section>
+
   <section class="pane" id="paneSector" hidden>
     <div class="result-bar">
       <span class="result-count" id="sectorCaption"></span>
@@ -196,7 +254,7 @@
 
 </div>
 <!-- ?v= は app.js を更新したら上げる(静的ファイルはブラウザに1時間キャッシュされる) -->
-<script src="/app.js?v=20261115b"></script>
+<script src="/app.js?v=20261204b"></script>
 <script src="/codeLookup.js?v=20261021a"></script>
 </body>
 </html>

@@ -57,7 +57,7 @@
     tf: 'd',
     ind: 'ma',    // 株価に重ねる指標(移動平均線 / ボリンジャーバンド)
     range: { d: TF.d.range, w: TF.w.range, m: TF.m.range },
-    show: { pivot: true, margin: true, earn: true, profile: true },
+    show: { pivot: true, margin: true, earn: true, trade: true, profile: true },
     data: null,   // API の返り値
     bars: null,   // いまの足種の足
     ma: null,     // 移動平均(日足は4本、週足・月足は3本)
@@ -237,6 +237,8 @@
     });
     state.mg = C.attachMargin(state.bars, d.margin);
     state.er = C.attachEarnings(state.bars, d.earnings);
+    // 約定日(売買記録)。決算発表日と同じやり方で足の位置に当てる(週足・月足ではその週・月の足に入る)
+    state.tr = C.attachEarnings(state.bars, (d.journal && d.journal.trades) || []);
     state.hover = null;
   }
 
@@ -334,7 +336,8 @@
     });
     // 高安値のラベルと決算発表日の札が入る分だけ、上下を空ける
     var padT = 8 + (state.show.pivot ? 28 : 0) + (state.show.earn ? 16 : 0);
-    var padB = 8 + (state.show.pivot ? 28 : 0);
+    var tradeOn = state.show.trade && state.tr.some(function (t) { return t.i >= i0 && t.i < i1; });
+    var padB = 8 + (state.show.pivot ? 28 : 0) + (tradeOn ? 16 : 0);
     var pr = g.price;
     var unitPx = (pr.h - padT - padB) / (hi - lo);
     var yP = function (v) { return pr.top + padT + (hi - v) * unitPx; };
@@ -375,6 +378,30 @@
           s.push('<rect class="earn-wash" x="' + px(bx) + '" y="' + px(pr.top + 2) + '" width="' + w + '" height="14" rx="3"/>');
           s.push('<text class="earn-text" text-anchor="middle" x="' + f1(bx + w / 2 + 0.5) + '" y="' + (pr.top + 13) + '">' + esc(label) + '</text>');
           lastLabelX = bx + w;
+        }
+      });
+    }
+
+    //---- 約定日(売買記録。2026-12-04)。決算発表日と同じ縦の点線で、札は株価の段の下端に置く(決算の札と重ねない)
+    if (tradeOn) {
+      var lastTradeX = -Infinity;
+      var tyBox = pr.top + pr.h - 16;
+      state.tr.forEach(function (t) {
+        if (t.i < i0 || t.i >= i1) return;
+        var x = g.x(t.i);
+        var labels = [];
+        t.items.forEach(function (it) { if (labels.indexOf(it.label) < 0) labels.push(it.label); });
+        var label = labels.join('・');
+        var sides = t.items.map(function (it) { return it.side; });
+        var sc = sides.indexOf('B') >= 0 && sides.indexOf('S') >= 0 ? 'mix' : (sides[0] === 'S' ? 's' : 'b');
+        var w = label.length * 10 + 8;
+        s.push('<line class="trade-line ' + sc + '" x1="' + px(x) + '" x2="' + px(x) + '" y1="' + pr.top + '" y2="' + px(tyBox) + '"/>');
+        var bx = Math.max(g.x0 + 1, Math.min(g.x1 - w - 1, x - w / 2));
+        if (bx - lastTradeX >= 3) { // 札が重なるときは線だけにする
+          s.push('<rect class="earn-box" x="' + px(bx) + '" y="' + px(tyBox) + '" width="' + w + '" height="14" rx="3"/>');
+          s.push('<rect class="trade-wash ' + sc + '" x="' + px(bx) + '" y="' + px(tyBox) + '" width="' + w + '" height="14" rx="3"/>');
+          s.push('<text class="earn-text" text-anchor="middle" x="' + f1(bx + w / 2 + 0.5) + '" y="' + (tyBox + 11) + '">' + esc(label) + '</text>');
+          lastTradeX = bx + w;
         }
       });
     }
@@ -723,7 +750,32 @@
         }).join(' ') + '</span>';
       }
     }
+    if (state.show.trade) {
+      var t = tradeAt(i);
+      if (t) {
+        html += '<span class="trade-tag">約定 ' + t.items.map(function (it) {
+          return esc(it.label) + ' ' + (it.qty == null ? '' : int(it.qty) + '株') +
+            (it.price == null ? '' : '@' + price(it.price)) + '(' + md(it.d) + (it.account ? ' ' + esc(it.account) : '') + ')';
+        }).join(' ') + '</span>';
+      }
+    }
     $('legendRow').innerHTML = html;
+  }
+
+  function tradeAt(i) {
+    for (var k = 0; k < state.tr.length; k++) if (state.tr[k].i === i) return state.tr[k];
+    return null;
+  }
+
+  /** 保有中なら平均取得額(売買記録の保有と同じ計算、今の株数の水準)。口座区分・現物/信用ごとに出す */
+  function holdingHtml() {
+    var j = state.data && state.data.journal;
+    if (!j || !j.holding || !j.holding.length) return '';
+    var multi = j.holding.length > 1;
+    return j.holding.map(function (h) {
+      return '<span class="holding"><span class="lbl">平均取得額</span>' + price(h.avgCost) +
+        ' <span class="lbl">(' + (multi ? esc(h.account) + '・' : '') + esc(h.kindLabel) + ' ' + int(h.qty) + '株)</span></span>';
+    }).join('');
   }
 
   function hoverIndex() {
@@ -751,12 +803,13 @@
       '<span><span class="lbl">始値</span>' + price(b.o[i]) + '</span>' +
       '<span><span class="lbl">高値</span>' + price(b.h[i]) + '</span>' +
       '<span><span class="lbl">安値</span>' + price(b.l[i]) + '</span>' +
-      '<span><span class="lbl">終値</span>' + price(b.c[i]) + '</span>';
+      '<span class="close"><span class="lbl">終値</span>' + price(b.c[i]) + '</span>';
     if (chg != null) {
       info += '<span><span class="lbl">' + TF[state.tf].chg + '</span><span class="' + cls + '">' +
         signed(chg, price(Math.abs(chg))) + ' (' + signed(chg, fix(Math.abs(chg / prev * 100), 2)) + '%)</span></span>';
     }
     info += '<span><span class="lbl">出来高</span>' + int(b.v[i]) + '株</span>';
+    info += holdingHtml();
     $('infoRow').innerHTML = info;
     renderLegend();
 
@@ -867,7 +920,7 @@
     if (!state.data) return;
     writeUrl(); render();
   });
-  [['showPivot', 'pivot'], ['showMargin', 'margin'], ['showEarn', 'earn'], ['showProfile', 'profile']].forEach(function (pair) {
+  [['showPivot', 'pivot'], ['showMargin', 'margin'], ['showEarn', 'earn'], ['showTrade', 'trade'], ['showProfile', 'profile']].forEach(function (pair) {
     $(pair[0]).addEventListener('change', function () {
       state.show[pair[1]] = $(pair[0]).checked;
       if (state.data) render();

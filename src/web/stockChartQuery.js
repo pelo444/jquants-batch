@@ -154,4 +154,72 @@ async function fetchStockChart(conn, code) {
   };
 }
 
-module.exports = { fetchStockChart, _internal: { adjustDaily, adjustMargin, mergeEarnings, periodLabel } };
+//------------------------------------------------------------------
+// 売買記録(JNL_TRADE)から、この銘柄の約定と保有(2026-12-04)
+//------------------------------------------------------------------
+
+/** 約定の種類の短い表示 */
+const TRADE_LABEL = {
+  'CASH|OPEN': '買', 'CASH|CLOSE': '売',
+  'MLONG|OPEN': '信買', 'MLONG|CLOSE': '返売', 'MLONG|CONVERT': '現引',
+  'MSHORT|OPEN': '信売', 'MSHORT|CLOSE': '返買', 'MSHORT|CONVERT': '現渡',
+};
+const KIND_LABEL = { CASH: '現物', MLONG: '信用買', MSHORT: '信用売' };
+
+/**
+ * チャートに出す約定と保有を作る(純粋関数)。
+ * - 約定は買い・売り・信用の新規/返済・現引/現渡だけ(入庫・出庫は約定ではないので出さない)。
+ *   数量・単価はチャートと同じく DB の分割(AdjFactor)で今の株数の水準に直す(約定日より後の係数の積 f で 数量÷f、単価×f)。
+ * - 保有は売買記録の保有と同じ計算(journalPositions.computePositions、移動平均)。口座区分・現物/信用ごとに1件。
+ * @param {object[]} trades journalQuery.fetchTrades の行
+ * @param {object[]} positions computePositions の positions
+ * @param {Array<{date:string, factor:number}>} splits この銘柄の分割の日
+ */
+function shapeChartJournal(trades, positions, splits) {
+  const fAfter = (d) => splits.reduce((f, sp) => (sp.date > d ? f * sp.factor : f), 1);
+  const out = [];
+  for (const t of trades) {
+    const label = TRADE_LABEL[t.positionKind + '|' + t.positionEffect];
+    if (!label) continue;
+    const f = fAfter(t.tradeDate);
+    out.push({
+      d: t.tradeDate,
+      label,
+      side: t.side === 'S' ? 'S' : 'B',
+      qty: t.qty != null ? Math.round((t.qty / f) * 1e6) / 1e6 : null,
+      price: t.price != null ? round4(t.price * f) : null,
+      account: t.accountType || '',
+    });
+  }
+  const holding = positions.map((p) => ({
+    account: p.account,
+    kind: p.kind,
+    kindLabel: KIND_LABEL[p.kind] || p.kind,
+    qty: p.qty,
+    avgCost: round4(p.avgCost),
+  }));
+  return { trades: out, holding };
+}
+
+/**
+ * 売買記録の約定と保有。売買記録の表が無い(ddl を流していない)ときは null。
+ * キャッシュしない(CSV を取り込んだらすぐ反映させるため。1銘柄分なので軽い)。
+ * @param {oracledb.Connection} conn
+ * @param {string} code 5桁
+ */
+async function fetchChartJournal(conn, code) {
+  const jq = require('./journalQuery');
+  const { computePositions } = require('./journalPositions');
+  try {
+    const trades = await jq.fetchTrades(conn, { code });
+    if (!trades.length) return { trades: [], holding: [] };
+    const splitMap = await jq.fetchSplits(conn, [code], trades[0].tradeDate);
+    const { positions } = computePositions(trades, splitMap);
+    return shapeChartJournal(trades, positions, splitMap.get(code) || []);
+  } catch (err) {
+    if (err && err.errorNum === 942) return null;
+    throw err;
+  }
+}
+
+module.exports = { fetchStockChart, fetchChartJournal, _internal: { adjustDaily, adjustMargin, mergeEarnings, periodLabel, shapeChartJournal } };

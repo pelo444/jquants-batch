@@ -389,3 +389,18 @@ tr.detail td { white-space: normal; background: var(--page); padding: 10px 14px 
   width: 100%; height: calc(100vh - 220px); min-height: 420px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1);
 }
+
+/* 出来高一覧(2026-12-04) */
+.volume-box[hidden] { display: none; }
+.volume-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.volume-head .unit { flex: 1 1 auto; }
+#filterPanel .volume-box .sector-grid { max-height: 40vh; overflow-y: auto; }
+th.vsortable { cursor: pointer; user-select: none; }
+th.vsortable:hover { background: var(--hover-wash); }
+th.vsortable[aria-sort]::after { content: " ↓"; color: var(--series-1); }
+th.vsortable[aria-sort="ascending"]::after { content: " ↑"; }
+#volSpikeCtl.disabled { opacity: .45; }
+td.ratio-hi { font-weight: 600; }
+.sector-head { display: flex; justify-content: flex-end; gap: 12px; margin-bottom: 6px; }
+.sector-head[hidden] { display: none; }
+.sector-head.disabled { opacity: .35; pointer-events: none; }

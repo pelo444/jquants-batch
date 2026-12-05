@@ -11,8 +11,10 @@
   var selected = new Set(); // チェックした銘柄コード
   var sortKey = 'changePct';
   var sortAsc = false;
-  var targetTab = 'tag';    // 絞り込みのタブ('sector' | 'tag' | 'code' | 'sectorChart')。開いているタブの選択だけを使う。
+  var targetTab = 'tag';    // 絞り込みのタブ('sector' | 'tag' | 'code' | 'sectorChart' | 'volume')。開いているタブの選択だけを使う。
                             // 'sectorChart' は銘柄の一覧ではなく33業種の横棒グラフを出す
+                            // 'volume' は騰落率ではなく出来高の一覧を出す(33業種はタブの中のチェックで絞る。2026-12-04)
+  var vol = { rows: [], cal: null, sortKey: 'volume', sortAsc: false }; // 出来高一覧
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -166,6 +168,12 @@
         '"><span>' + esc(s.name) + '</span>' +
         '<span class="sector-count">' + s.count + '</span></label>';
     }).join('');
+    // 出来高一覧のタブの33業種(33業種のタブとは別の選択にする)
+    $('volSectorGrid').innerHTML = sectors.map(function (s) {
+      return '<label class="sector-item"><input type="checkbox" class="volseccb" value="' + esc(s.code) +
+        '"><span>' + esc(s.name) + '</span>' +
+        '<span class="sector-count">' + s.count + '</span></label>';
+    }).join('');
   }
 
   function selectedSectors() {
@@ -180,13 +188,16 @@
       t.setAttribute('aria-selected', t.dataset.target === name ? 'true' : 'false');
     });
     $('sectorBox').hidden = name !== 'sector';
+    $('sectorHead').hidden = name !== 'sector';
     $('tagGroups').hidden = name !== 'tag';
     $('codeBox').hidden = name !== 'code';
     $('sectorChartBox').hidden = name !== 'sectorChart';
-    // 33業種のグラフは銘柄を選ばないので、「絞り込みなし(全銘柄)」「選択を外す」「必須」とオプション(銘柄の除外条件)は使わない
-    $('targetActions').hidden = name === 'sectorChart';
+    $('volumeBox').hidden = name !== 'volume';
+    // 33業種のグラフは銘柄を選ばないので、「絞り込みなし(全銘柄)」「選択を外す」「必須」とオプション(銘柄の除外条件)は使わない。
+    // 出来高一覧は33業種をタブの中で選ぶ(選ばなければ全銘柄)ので、「絞り込みなし(全銘柄)」「必須」は使わない。オプションは使う
+    $('targetActions').hidden = name === 'sectorChart' || name === 'volume';
     $('optsField').classList.toggle('disabled', name === 'sectorChart');
-    $('tagReq').hidden = name === 'sectorChart' || $('optAllStocks').checked;
+    $('tagReq').hidden = name === 'sectorChart' || name === 'volume' || $('optAllStocks').checked;
     if (name === 'code' && !$('optAllStocks').checked) $('codeInput').focus();
   }
 
@@ -229,8 +240,8 @@
 
   //---------------------------------------------------------------- 取得と描画
   function buildParams() {
-    if (targetTab === 'sectorChart') {
-      throw new Error('「33業種のグラフ」のタブを開いている間は銘柄の一覧・チャートを出せません。ほかのタブに切り替えてください');
+    if (targetTab === 'sectorChart' || targetTab === 'volume') {
+      throw new Error('「33業種のグラフ」「出来高一覧」のタブを開いている間は騰落率の一覧・チャートを出せません。ほかのタブに切り替えてください');
     }
     var allStocks = $('optAllStocks').checked;
     var p = new URLSearchParams();
@@ -265,6 +276,7 @@
 
   function run() {
     if (targetTab === 'sectorChart') { runSector(); return; }
+    if (targetTab === 'volume') { runVolume(); return; }
     var p;
     try { p = buildParams(); } catch (e) { setStatus(e.message, true); return; }
 
@@ -292,6 +304,7 @@
 
         $('empty').hidden = true;
         $('paneSector').hidden = true;
+        $('paneVolume').hidden = true;
         $('tabs').hidden = false;
         showTab('table');
 
@@ -338,6 +351,7 @@
         $('tabs').hidden = true;
         $('paneTable').hidden = true;
         $('paneChart').hidden = true;
+        $('paneVolume').hidden = true;
         $('paneSector').hidden = false;
         $('summaryText').textContent =
           '33業種のグラフ(東証業種別株価指数)　/　' + j.params.from + ' 〜 ' + j.params.to;
@@ -397,6 +411,167 @@
     $('sectorCaption').textContent = secs.length
       ? '33業種 ・' + base.d1 + ' の終値 → ' + base.d2 + ' の終値 ・上昇 ' + up + ' / 下落 ' + down
       : '';
+  }
+
+  //---------------------------------------------------------------- 出来高一覧
+  // 銘柄ごとの期間の出来高(起点の翌営業日〜期間末の合計)と、普段(起点までの20営業日)の1日平均との比。
+  // 期間「1日」のときだけ「普段の◯倍以上だけ」で絞れる。絞り込みは画面側だけで行う(しきい値を変えてもDBを引かない)
+  function selectedVolSectors() {
+    return Array.prototype.map.call(
+      document.querySelectorAll('.volseccb:checked'), function (c) { return c.value; }
+    );
+  }
+
+  function runVolume() {
+    var from = $('dFrom').value, to = $('dTo').value;
+    if (!from || !to) { setStatus('開始日と終了日を入れてください', true); return; }
+    var p = new URLSearchParams();
+    var secs = selectedVolSectors();
+    if (secs.length) p.set('sectors', secs.join(','));
+    p.set('from', from);
+    p.set('to', to);
+    p.set('minDays', $('optMinDays').value || '0');
+    p.set('excludeFund', $('optFund').checked ? '1' : '0');
+    p.set('excludeDelisted', $('optDelisted').checked ? '1' : '0');
+
+    setStatus('取得中…');
+    $('runBtn').disabled = true;
+    fetch(BASE_PATH + '/api/volume?' + p.toString())
+      .then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+          return j;
+        });
+      })
+      .then(function (j) {
+        vol.rows = j.rows;
+        vol.cal = j.cal;
+        vol.sortKey = 'volume'; vol.sortAsc = false;
+        updateVolSortIndicators();
+        applySpikeAvailability();
+        renderVolTable();
+
+        $('empty').hidden = true;
+        $('tabs').hidden = true;
+        $('paneTable').hidden = true;
+        $('paneChart').hidden = true;
+        $('paneSector').hidden = true;
+        $('paneVolume').hidden = false;
+
+        var names = {};
+        (meta ? meta.sectors : []).forEach(function (s) { names[s.code] = s.name; });
+        var sn = j.params.sectors.map(function (c) { return names[c] || c; });
+        var opt = [];
+        if (j.params.minDays > 0) opt.push('最低' + j.params.minDays + '営業日');
+        if (!j.params.excludeFund) opt.push('ETF含む');
+        if (!j.params.excludeDelisted) opt.push('上場廃止含む');
+        $('summaryText').textContent = '出来高一覧　/　' +
+          (sn.length ? '33業種: ' + sn.slice(0, 4).join('・') + (sn.length > 4 ? ' ほか' + (sn.length - 4) : '') : '全銘柄') +
+          '　/　' + j.params.from + ' 〜 ' + j.params.to + (opt.length ? '　/　' + opt.join('・') : '');
+        collapseFilter(true);
+        setStatus(j.notice && j.notice.length ? j.notice.join(' ') : '');
+      })
+      .catch(function (e) { setStatus(e.message, true); })
+      .finally(function () { $('runBtn').disabled = false; });
+  }
+
+  /** 普段比での絞り込みは期間「1日」のときだけ使える */
+  function applySpikeAvailability() {
+    var ok = !!(vol.cal && vol.cal.oneDay);
+    $('optVolSpike').disabled = !ok;
+    $('volRatio').disabled = !ok;
+    $('volSpikeCtl').classList.toggle('disabled', !ok);
+    $('volSpikeHint').textContent = ok ? '' : '(期間が1日のときに使えます)';
+  }
+
+  function spikeOn() {
+    return !!(vol.cal && vol.cal.oneDay) && $('optVolSpike').checked;
+  }
+
+  /** 表に出す行(普段比の絞り込みを掛けたもの) */
+  function visibleVolRows() {
+    if (!spikeOn()) return vol.rows;
+    var th = Number($('volRatio').value);
+    if (!(th > 0)) return vol.rows;
+    return vol.rows.filter(function (r) { return r.ratio !== null && r.ratio !== undefined && r.ratio >= th; });
+  }
+
+  function sortVolRows() {
+    var k = vol.sortKey, asc = vol.sortAsc;
+    vol.rows.sort(function (a, b) {
+      var av = a[k], bv = b[k];
+      if (av === null || av === undefined) return 1;
+      if (bv === null || bv === undefined) return -1;
+      var r = typeof av === 'number' ? av - bv : String(av).localeCompare(String(bv), 'ja');
+      return asc ? r : -r;
+    });
+  }
+
+  function updateVolSortIndicators() {
+    Array.prototype.forEach.call(document.querySelectorAll('th.vsortable'), function (th) {
+      if (th.dataset.key === vol.sortKey) th.setAttribute('aria-sort', vol.sortAsc ? 'ascending' : 'descending');
+      else th.removeAttribute('aria-sort');
+    });
+  }
+
+  function fmtRatio(v) {
+    return v === null || v === undefined ? '—' : Number(v).toFixed(2) + '倍';
+  }
+
+  function renderVolTable() {
+    sortVolRows();
+    var list = visibleVolRows();
+    var th = Number($('volRatio').value) || 0;
+    $('volBody').innerHTML = list.map(function (r) {
+      var pc = pctClass(r.changePct);
+      var splitBadge = r.splitCount > 0
+        ? '<span class="badge" title="期間中または普段の20営業日の間に株式分割・併合が' + r.splitCount + '回">分割' + r.splitCount + '</span>'
+        : '';
+      var hi = r.ratio !== null && r.ratio !== undefined && th > 0 && r.ratio >= th;
+      return '<tr data-code="' + esc(r.code) + '">' +
+        codeCell(r.code) +
+        '<td class="name" title="' + esc(r.name) + '">' + esc(r.name) + splitBadge + '</td>' +
+        '<td class="num-col">' + fmtNum(r.volume, 0) + '</td>' +
+        '<td class="num-col">' + fmtNum(r.avgVolume, 0) + '</td>' +
+        '<td class="num-col dim" title="' + esc((r.baseDays || 0) + '営業日の平均') + '">' + fmtNum(r.baseAvg, 0) + '</td>' +
+        '<td class="num-col' + (hi ? ' ratio-hi' : '') + '">' + fmtRatio(r.ratio) + '</td>' +
+        '<td class="num-col">' + (r.turnover === null || r.turnover === undefined ? '—' : fmtNum(r.turnover / 1e6, 1)) + '</td>' +
+        '<td class="num-col pct ' + pc + '">' + fmtPct(r.changePct) + '</td>' +
+        '<td class="num-col">' + fmtNum(r.p2, 1) + '</td>' +
+        '<td class="num-col dim">' + r.tradingDays + '</td>' +
+        '<td class="dim">' + esc(r.market) + '</td>' +
+        '<td class="dim">' + esc(r.sector33) + '</td>' +
+        '</tr>';
+    }).join('');
+
+    var c = vol.cal || {};
+    var span = c.oneDay ? c.d2 + ' の1日' : (c.next || '—') + ' 〜 ' + (c.d2 || '—');
+    $('volCaption').textContent =
+      (spikeOn() ? list.length + ' / ' + vol.rows.length + '銘柄(普段の' + th + '倍以上)' : vol.rows.length + '銘柄') +
+      ' ・出来高: ' + span + ' ・普段: ' + (c.b0 || '—') + ' 〜 ' + (c.d1 || '—') + ' の1日平均';
+  }
+
+  function downloadVolCsv() {
+    var list = visibleVolRows();
+    if (list.length === 0) return;
+    var head = ['コード', '企業名', '出来高', '出来高の日数', '1日平均', '普段の1日平均', '普段の日数', '普段比',
+      '売買代金(円)', '騰落率(%)', '期間末', '営業日数', '分割回数', '起点日', '期間末日', '市場', '33業種'];
+    var lines = [head.join(',')];
+    list.forEach(function (r) {
+      lines.push([
+        r.code, r.name, r.volume, r.volDays, r.avgVolume, r.baseAvg, r.baseDays, r.ratio,
+        r.turnover, r.changePct, r.p2, r.tradingDays, r.splitCount, r.d1, r.d2, r.market, r.sector33,
+      ].map(function (v) {
+        var s = String(v === null || v === undefined ? '' : v);
+        return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(','));
+    });
+    var blob = new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'volume_' + $('dFrom').value + '_' + $('dTo').value + '.csv';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
   }
 
   //---------------------------------------------------------------- テーブル
@@ -605,6 +780,7 @@
     $('paneTable').hidden = name !== 'table';
     $('paneChart').hidden = name !== 'chart';
     $('paneSector').hidden = true;
+    $('paneVolume').hidden = true;
 
     // チャートタブを初めて開いたときに読み込む(不要なクエリを避けるため)
     if (name === 'chart') {
@@ -671,7 +847,7 @@
     $('targetTabs').addEventListener('click', function (ev) {
       var t = ev.target.closest('.tab');
       if (!t) return;
-      if (t.dataset.target !== 'sectorChart' && $('optAllStocks').checked) {
+      if (t.dataset.target !== 'sectorChart' && t.dataset.target !== 'volume' && $('optAllStocks').checked) {
         $('optAllStocks').checked = false;
         applyAllStocks();
       }
@@ -685,6 +861,7 @@
       var on = $('optAllStocks').checked;
       $('tagGroups').classList.toggle('disabled', on);
       $('sectorBox').classList.toggle('disabled', on);
+      $('sectorHead').classList.toggle('disabled', on);
       $('codeBox').classList.toggle('disabled', on);
       $('codeInput').disabled = on;
       $('tagClear').disabled = on;
@@ -721,6 +898,37 @@
     ['dFrom', 'dTo'].forEach(function (id) {
       $(id).addEventListener('change', function () { markPreset(null); });
     });
+
+    // 33業種タブ: 一括選択・解除(2026-12-04)
+    $('secAll').addEventListener('click', function () {
+      Array.prototype.forEach.call(document.querySelectorAll('.seccb'), function (c) { c.checked = true; });
+    });
+    $('secClear').addEventListener('click', function () {
+      Array.prototype.forEach.call(document.querySelectorAll('.seccb'), function (c) { c.checked = false; });
+    });
+
+    // 出来高一覧: 33業種の一括選択・解除、並べ替え、普段比の絞り込み、CSV
+    $('volSecAll').addEventListener('click', function () {
+      Array.prototype.forEach.call(document.querySelectorAll('.volseccb'), function (c) { c.checked = true; });
+    });
+    $('volSecClear').addEventListener('click', function () {
+      Array.prototype.forEach.call(document.querySelectorAll('.volseccb'), function (c) { c.checked = false; });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('th.vsortable'), function (th) {
+      th.addEventListener('click', function () {
+        var k = th.dataset.key;
+        if (vol.sortKey === k) { vol.sortAsc = !vol.sortAsc; } else { vol.sortKey = k; vol.sortAsc = false; }
+        updateVolSortIndicators();
+        renderVolTable();
+      });
+    });
+    $('optVolSpike').addEventListener('change', function () {
+      // 絞り込んだときは普段比の高い順に並べる(並べ替えは見出しで変えられる)
+      if ($('optVolSpike').checked) { vol.sortKey = 'ratio'; vol.sortAsc = false; updateVolSortIndicators(); }
+      renderVolTable();
+    });
+    $('volRatio').addEventListener('input', function () { if (vol.rows.length) renderVolTable(); });
+    $('volCsvBtn').addEventListener('click', downloadVolCsv);
 
     // ヘッダクリックで並べ替え
     Array.prototype.forEach.call(document.querySelectorAll('th.sortable'), function (th) {

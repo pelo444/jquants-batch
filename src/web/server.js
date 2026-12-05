@@ -453,6 +453,42 @@ app.get('/api/performance', async (req, res, next) => {
   }
 });
 
+//---------------------------------------------------------- 出来高一覧
+// 騰落率一覧の「出来高一覧」タブ。33業種で絞る(何も選ばなければ全銘柄)。
+// 普段比での絞り込み(期間「1日」のとき)は画面側で行う(しきい値を変えるたびにDBを引かないため)
+app.get('/api/volume', async (req, res, next) => {
+  try {
+    const meta = await getMeta();
+    const known = new Set(meta.sectors.map((s) => s.code));
+    const sectors = req.query.sectors ? parseSectors(req.query.sectors, known) : [];
+    const { from, to, notice } = resolvePeriod(req.query, meta.latestDate, TABLE_MAX_YEARS);
+    const minDays = parseInt0(req.query.minDays, '最低営業日数', 0, 3000, 0);
+    const excludeFund = parseBool(req.query.excludeFund, true);
+    const excludeDelisted = parseBool(req.query.excludeDelisted, true);
+
+    const key = JSON.stringify(['volume', sectors.slice().sort(), from, to, minDays, excludeFund, excludeDelisted]);
+    const data = await withCache(key, CACHE_TTL_MS, () =>
+      db.withConnection(async (conn) => {
+        const cal = await webQuery.fetchVolumeCalendar(conn, { from, to });
+        const rows = await webQuery.fetchVolume(conn, { sectors, cal, minDays, excludeFund, excludeDelisted });
+        return { cal, rows };
+      })
+    );
+    if (!data.cal.d1) notice.push(`${from} 〜 ${to} に株価がありません`);
+    else if (!data.cal.next) notice.push('期間内の営業日が1日だけなので、出来高を数える日がありません(起点の翌営業日から数えます)');
+
+    res.json({
+      params: { sectors, from, to, minDays, excludeFund, excludeDelisted },
+      cal: Object.assign({ baseDays: webQuery.VOLUME_BASE_DAYS }, data.cal),
+      notice,
+      count: data.rows.length,
+      rows: data.rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 //---------------------------------------------------------- 33業種のグラフ
 // 騰落率一覧の「33業種のグラフ」タブ。東証業種別株価指数の期間騰落率と TOPIX(webQuery.fetchSectorPerformance)
 app.get('/api/sector-performance', async (req, res, next) => {
@@ -1187,7 +1223,9 @@ app.get('/api/stockchart', async (req, res, next) => {
       return d || { notFound: true };
     });
     if (data.notFound) throw new BadRequest(`銘柄コード ${shortCode(code)} は銘柄マスタにありません`);
-    res.json(data);
+    // 売買記録の約定と保有(平均取得額)。CSVの取込をすぐ反映させたいのでキャッシュしない(stockChartQuery.fetchChartJournal)
+    const journal = await db.withConnection((conn) => stockChartQuery.fetchChartJournal(conn, code));
+    res.json(Object.assign({}, data, { journal }));
   } catch (err) {
     next(err);
   }

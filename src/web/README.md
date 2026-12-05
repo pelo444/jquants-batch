@@ -135,6 +135,7 @@ firewalld で開ける必要はありません。開けないでください。
 | GET | `/healthz` | 死活監視。`{"ok":true}` を返す |
 | GET | `/api/meta` | タグ一覧・最新営業日・上限値 |
 | GET | `/api/performance` | 騰落率一覧（JSON） |
+| GET | `/api/volume` | 出来高一覧（JSON）。`sectors`(33業種コード、省略で全銘柄)・`from`・`to`・`minDays`・`excludeFund`・`excludeDelisted`。出来高は起点の翌営業日〜期間末の合計、普段比は起点までの20営業日の1日平均との比。`cal.oneDay` が true のとき画面で普段比の絞り込みが使える |
 | GET | `/api/stock-lookup?q=` | 企業名の一部・英語名・コードの先頭から銘柄を探す（上場中のみ、先頭20件。銘柄マスタは6時間メモリに保持） |
 | GET | `/chart` | チャートHTML（iframe用） |
 | GET | `/stockchart` | 個別チャートの画面 |

@@ -388,6 +388,168 @@ function shapeSectorPerformance(rows, medianRows = []) {
   return { topix, sectors };
 }
 
+
+//------------------------------------------------------------------
+// 出来高一覧(騰落率一覧の「出来高一覧」タブ。2026-12-04)
+//------------------------------------------------------------------
+
+/** 「普段の出来高」に使う営業日数。シグナル(S1)の出来高平均と同じ20営業日 */
+const VOLUME_BASE_DAYS = 20;
+/** 「普段」の営業日がこれより少ない銘柄(新規上場など)は普段比を出さない */
+const VOLUME_BASE_MIN_DAYS = 10;
+
+/**
+ * 出来高一覧で使う日付。すべての銘柄で共通。
+ *  d1   … 期間内の最初の営業日(騰落率一覧の起点と同じ)
+ *  d2   … 期間内の最後の営業日
+ *  next … d1 の次の営業日。next = d2 なら期間は「1日」(前営業日比と同じ形)
+ *  b0   … d1 を含めて20営業日さかのぼった日。普段の出来高は b0〜d1 の平均
+ * 営業日は equity_price_daily の日付(price_date の索引だけで引ける)。
+ * @param {import('oracledb').Connection} connection
+ * @param {{from: string, to: string}} opts
+ */
+async function fetchVolumeCalendar(connection, { from, to }) {
+  const r = await connection.execute(
+    `WITH c AS (
+        SELECT MIN(price_date) AS d1, MAX(price_date) AS d2
+          FROM equity_price_daily
+         WHERE price_date BETWEEN TO_DATE(:dFrom, 'YYYY-MM-DD') AND TO_DATE(:dTo, 'YYYY-MM-DD')
+     )
+     SELECT TO_CHAR(c.d1, 'YYYY-MM-DD'),
+            TO_CHAR(c.d2, 'YYYY-MM-DD'),
+            (SELECT TO_CHAR(MIN(p.price_date), 'YYYY-MM-DD') FROM equity_price_daily p
+              WHERE p.price_date > c.d1 AND p.price_date <= c.d2),
+            (SELECT TO_CHAR(MIN(price_date), 'YYYY-MM-DD') FROM (
+                SELECT DISTINCT p.price_date FROM equity_price_daily p
+                 WHERE p.price_date <= c.d1 AND p.price_date > c.d1 - 60
+                 ORDER BY p.price_date DESC
+                 FETCH FIRST ${VOLUME_BASE_DAYS} ROWS ONLY))
+       FROM c`,
+    { dFrom: from, dTo: to }
+  );
+  const [d1, d2, next, b0] = r.rows[0] || [];
+  return { d1: d1 || null, d2: d2 || null, next: next || null, b0: b0 || d1 || null, oneDay: !!next && next === d2 };
+}
+
+/**
+ * 銘柄ごとの期間の出来高と、普段(期間の起点までの20営業日)の1日平均との比。
+ *
+ * - 期間の出来高は、起点(銘柄ごとの期間内の最初の営業日)の翌営業日〜期間末の合計。
+ *   騰落率が「起点の終値 → 期間末の終値」なので、その間に売買された日を数える。
+ *   期間「1日」なら期間末の1日分だけになる。
+ * - 普段の出来高は、b0〜d1(起点を含む20営業日)の1日平均。普段比 = 期間の1日平均 ÷ 普段の1日平均。
+ *   普段の営業日が10日未満の銘柄(新規上場など)は普段比を null にする。
+ * - 分割の調整: その日より後の ADJ_FACTOR の累積積 f で、終値は ×f、出来高は ÷f(期間末の株数の水準にそろえる)。
+ *   売買代金(円)は分割で変わらないのでそのまま足す。
+ * - 対象は 33業種コード(空なら全銘柄)。除外の条件は騰落率一覧(fetchPerformance)と同じ。
+ *
+ * @param {import('oracledb').Connection} connection
+ * @param {object} opts
+ * @param {string[]} [opts.sectors=[]]  33業種コード。空なら全銘柄
+ * @param {{d1:string, d2:string, b0:string}} opts.cal  fetchVolumeCalendar の結果
+ * @param {number}  [opts.minDays=0]
+ * @param {boolean} [opts.excludeFund=true]
+ * @param {boolean} [opts.excludeDelisted=true]
+ */
+async function fetchVolume(connection, opts) {
+  const { sectors = [], cal, minDays = 0, excludeFund = true, excludeDelisted = true } = opts;
+  if (!cal || !cal.d1 || !cal.d2) return [];
+
+  const binds = { b0: cal.b0, d1: cal.d1, d2: cal.d2, minDays, baseMin: VOLUME_BASE_MIN_DAYS };
+  let targetSql = `SELECT em.code FROM equity_master em`;
+  if (sectors.length) {
+    const ph = sectors.map((s, i) => { binds[`s${i}`] = s; return `:s${i}`; }).join(', ');
+    targetSql += ` WHERE em.sector33_code IN (${ph})`;
+  }
+  const fundFilter = excludeFund ? `AND NVL(em.sector17_code, '0') <> '99'` : '';
+  const delistedFilter = excludeDelisted ? `AND em.delisted_flag = 'N'` : '';
+
+  const sql = `
+    WITH target AS (
+        ${targetSql}
+    ),
+    px AS (
+        SELECT p.code, p.price_date, p.close_price, p.volume, p.turnover_value, p.adj_factor,
+               NVL(EXP(SUM(LN(NULLIF(p.adj_factor, 0))) OVER (
+                     PARTITION BY p.code ORDER BY p.price_date
+                     ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)), 1) AS f
+          FROM equity_price_daily p
+         WHERE p.price_date BETWEEN TO_DATE(:b0, 'YYYY-MM-DD') AND TO_DATE(:d2, 'YYYY-MM-DD')
+           AND p.code IN (SELECT code FROM target)
+    ),
+    px2 AS (
+        SELECT px.*,
+               MIN(CASE WHEN price_date >= TO_DATE(:d1, 'YYYY-MM-DD') AND close_price IS NOT NULL
+                        THEN price_date END) OVER (PARTITION BY code) AS sd1,
+               MAX(CASE WHEN price_date >= TO_DATE(:d1, 'YYYY-MM-DD') AND close_price IS NOT NULL
+                        THEN price_date END) OVER (PARTITION BY code) AS sd2
+          FROM px
+    ),
+    agg AS (
+        SELECT code,
+               MAX(sd1) AS sd1,
+               MAX(sd2) AS sd2,
+               MAX(CASE WHEN price_date = sd1 THEN close_price * f END)              AS p1,
+               MAX(CASE WHEN price_date = sd2 THEN close_price * f END)              AS p2,
+               COUNT(CASE WHEN price_date >= sd1 AND close_price IS NOT NULL THEN 1 END) AS trading_days,
+               SUM(CASE WHEN price_date > sd1 THEN volume / f END)                   AS vol_sum,
+               COUNT(CASE WHEN price_date > sd1 THEN volume END)                     AS vol_days,
+               SUM(CASE WHEN price_date > sd1 THEN turnover_value END)               AS tv_sum,
+               AVG(CASE WHEN price_date <= TO_DATE(:d1, 'YYYY-MM-DD') THEN volume / f END)   AS base_avg,
+               COUNT(CASE WHEN price_date <= TO_DATE(:d1, 'YYYY-MM-DD') THEN volume END)     AS base_n,
+               COUNT(CASE WHEN price_date > TO_DATE(:b0, 'YYYY-MM-DD') AND adj_factor <> 1 THEN 1 END) AS split_count
+          FROM px2
+         GROUP BY code
+    )
+    SELECT a.code,
+           em.co_name,
+           em.market_name,
+           em.sector33_name,
+           TO_CHAR(a.sd1, 'YYYY-MM-DD'),
+           TO_CHAR(a.sd2, 'YYYY-MM-DD'),
+           ROUND(a.vol_sum),
+           a.vol_days,
+           ROUND(a.vol_sum / NULLIF(a.vol_days, 0)),
+           ROUND(a.base_avg),
+           a.base_n,
+           CASE WHEN a.base_n >= :baseMin AND a.vol_days > 0
+                THEN ROUND((a.vol_sum / a.vol_days) / NULLIF(a.base_avg, 0), 2) END,
+           ROUND(a.tv_sum),
+           ROUND((a.p2 / NULLIF(a.p1, 0) - 1) * 100, 2),
+           a.trading_days,
+           a.split_count,
+           ROUND(a.p2, 1)
+      FROM agg a
+      JOIN equity_master em ON em.code = a.code
+     WHERE a.sd1 IS NOT NULL
+       AND a.trading_days >= :minDays
+       ${fundFilter}
+       ${delistedFilter}
+       AND (em.market_name IS NULL OR em.market_name <> 'TOKYO PRO MARKET')
+     ORDER BY 7 DESC NULLS LAST, a.code`;
+
+  const r = await connection.execute(sql, binds);
+  return r.rows.map((x) => ({
+    code: x[0],
+    name: x[1],
+    market: x[2],
+    sector33: x[3],
+    d1: x[4],
+    d2: x[5],
+    volume: x[6],
+    volDays: x[7],
+    avgVolume: x[8],
+    baseAvg: x[9],
+    baseDays: x[10],
+    ratio: x[11],
+    turnover: x[12],
+    changePct: x[13],
+    tradingDays: x[14],
+    splitCount: x[15],
+    p2: x[16],
+  }));
+}
+
 module.exports = {
   fetchLatestPriceDate,
   fetchPrevTradingDate,
@@ -396,4 +558,7 @@ module.exports = {
   fetchSectorPerformance,
   fetchSectorIndexSeries,
   shapeSectorPerformance,
+  fetchVolumeCalendar,
+  fetchVolume,
+  VOLUME_BASE_DAYS,
 };
