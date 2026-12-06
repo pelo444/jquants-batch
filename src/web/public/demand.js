@@ -66,6 +66,9 @@
     arb: 'この週の裁定取引残高がありません(JPXの週間資料を手動で取り込んでいます。バックナンバーは直近4年分のみ)',
     generic: 'この週・この銘柄のデータがありません。0という意味ではありません',
     fin: '財務情報または大株主状況の書類が取り込まれていません',
+    lvsEv: '今回か前回の保有割合が取れない書類です(保有者が2名以上で、書類の合計欄が空)。種類が決まらないのでグループとランクもありません',
+    lvsNoRank: '新規・増加以外の書類は表Xの集計の対象外なので、グループとランクはありません',
+    lvsTopix: 'TOPIX構成銘柄ではありません(銘柄マスタの今の規模区分で判定。提出日時点の区分ではありません)',
   };
 
   function numCell(v, digits, reasonKey, suffix) {
@@ -465,6 +468,7 @@
     });
     $('paneSignal').hidden = name !== 'signal';
     $('paneWatchlist').hidden = name !== 'watchlist';
+    $('paneLvsRank').hidden = name !== 'lvsrank';
     if (LOADERS[name]) LOADERS[name]();
     try { history.replaceState(null, '', '#' + name); } catch (e) { /* 無視 */ }
   }
@@ -1289,9 +1293,196 @@
     $('dataMeta').textContent = parts.join(' ・ ');
   }
 
+  //---------------------------------------------------------------- 大量保有のランク(2026-12-06)
+  // 1行 = 書類1件。ランクの対応はサーバ(demandQuery.js の LVS_RANK)から受け取り、ここには持たない
+  var LVS_EV_LABEL = {
+    NEW: '新規',
+    NEW_LOW: '新規（5％超でない・割合なし）',
+    INC: '増加',
+    DEC5: '減少（5％以下）',
+    DEC: '減少（それ以外）',
+    SAME: '変わらず',
+  };
+  var LVS_EV_ORDER = ['NEW', 'NEW_LOW', 'INC', 'DEC5', 'DEC', 'SAME'];
+  function lvsNoGrpNa(r) { return na(r.ev ? NA_NOTE.lvsNoRank : NA_NOTE.lvsEv); }
+  var LVS_GRP_LABEL = {
+    KW: 'キーワードあり',
+    IND_MKT: '個人・市場内取得',
+    IND_OFF: '個人・市場外取得だけ',
+    IND_NOACQ: '個人・取得の記録なし',
+    OTHER: '個人以外・キーワードなし',
+  };
+  var LVS_GRP_ORDER = ['KW', 'IND_MKT', 'IND_OFF', 'IND_NOACQ', 'OTHER'];
+  var lvsRankState = { cols: null, rows: null, month: null, filters: { topix: '', ev: '', grp: '', rank: '' } };
+  var LVS_NONE = '__none__';   // フィルタの「—(値なし)」
+  // 種類の囲みの色(ランクの A・B と同じ形)。新規=辛子、増加=緑、減少=赤。変わらずは付けない
+  var LVS_EV_CLASS = { NEW: 'ev-new', NEW_LOW: 'ev-new', INC: 'ev-inc', DEC5: 'ev-dec', DEC: 'ev-dec' };
+
+  // EDINET の書類閲覧ページ。書類管理番号(DocId)を ? の後ろに付ける形(2026-12-06 時点で使われている形式)。
+  // EDINET 側でURLの形が変わったら、ここだけ直す
+  var EDINET_DOC_URL = 'https://disclosure2.edinet-fsa.go.jp/WZEK0040.aspx?';
+  function edinetDocUrl(docId) { return EDINET_DOC_URL + encodeURIComponent(docId) + ',,'; }
+
+  function lvsGrpText(r) {
+    return r.grp ? (LVS_GRP_LABEL[r.grp] || r.grp) : '';
+  }
+
+  function lvsRankCols() {
+    return [
+      { key: 'subDate', label: '提出日', grp: '書類', html: function (r) { return dateCell(r.subDate, 'generic'); } },
+      {
+        key: 'docId', label: '書類', grp: '書類',
+        title: 'EDINET の書類閲覧ページを別のタブで開きます',
+        html: function (r) {
+          return '<a href="' + esc(edinetDocUrl(r.docId)) + '" target="_blank" rel="noopener noreferrer">' + esc(r.docId) + '</a>';
+        },
+      },
+    ].concat(codeCols('銘柄')).concat([
+      {
+        key: 'isTopix', label: 'TOPIX', grp: '銘柄',
+        title: '銘柄マスタの今の規模区分が TOPIX Core30〜Small 2 の銘柄',
+        html: function (r) {
+          return r.isTopix === 'Y'
+            ? '<span title="' + esc(r.scaleCategory || '') + '">TOPIX</span>'
+            : na(NA_NOTE.lvsTopix);
+        },
+        csv: function (r) { return r.isTopix === 'Y' ? 'TOPIX' : ''; },
+      },
+      {
+        key: 'ev', label: '種類', grp: '分類',
+        html: function (r) {
+          if (!r.ev) return na(NA_NOTE.lvsEv);
+          var cls = LVS_EV_CLASS[r.ev];
+          var t = esc(LVS_EV_LABEL[r.ev] || r.ev);
+          return cls ? '<span class="ev-box ' + cls + '">' + t + '</span>' : t;
+        },
+        csv: function (r) { return r.ev ? (LVS_EV_LABEL[r.ev] || r.ev) : ''; },
+        // 1回押した(降順)ときに 新規 → 増加 → 減少 → 変わらず の順になる値
+        sortVal: function (r) { return r.ev ? LVS_EV_ORDER.length - LVS_EV_ORDER.indexOf(r.ev) : null; },
+      },
+      {
+        key: 'grp', label: 'グループ', grp: '分類',
+        html: function (r) {
+          if (!r.grp) return lvsNoGrpNa(r);
+          var t = esc(lvsGrpText(r));
+          if (Number(r.unlabeled) === 1) {
+            t += ' <span class="badge" title="保有目的か重要提案行為等に、印の表(LVS_TEXT_LABEL)にまだ無い文があります。キーワードありとみなしています。queries/sql/lvs_text_label_refresh.sql を流すと表に入ります">未登録の文</span>';
+          }
+          return t;
+        },
+        csv: lvsGrpText,
+        sortVal: function (r) { return r.grp ? LVS_GRP_ORDER.indexOf(r.grp) : null; },
+      },
+      {
+        key: 'rank', label: 'ランク', grp: '分類', cls: 'lvs-rank',
+        html: function (r) {
+          return r.rank ? '<span class="lvs-rank-' + esc(r.rank) + '">' + esc(r.rank) + '</span>' : lvsNoGrpNa(r);
+        },
+        // A を先頭にしたいので、見出しを1回押した(降順)ときに A→E になる値にする
+        sortVal: function (r) { return r.rank ? 'Z'.charCodeAt(0) - r.rank.charCodeAt(0) : null; },
+      },
+    ]);
+  }
+
+  function renderLvsRankLegend(rankTable) {
+    var keys = Object.keys(rankTable || {});
+    var t = $('lvsRankLegendTable');
+    t.querySelector('thead').innerHTML =
+      '<tr class="col"><th>ランク</th><th>種類</th><th>グループ</th><th class="num-col">40営業日後の騰落率 中央値</th></tr>';
+    t.querySelector('tbody').innerHTML = keys.map(function (k) {
+      var v = rankTable[k], p = k.split(':');
+      return '<tr><td class="lvs-rank"><span class="lvs-rank-' + esc(v.rank) + '">' + esc(v.rank) + '</span></td>' +
+        '<td>' + esc(LVS_EV_LABEL[p[0]] || p[0]) + '</td>' +
+        '<td>' + esc(LVS_GRP_LABEL[p[1]] || p[1]) + '</td>' +
+        '<td class="num-col">' + esc((v.medianPct > 0 ? '+' : '') + v.medianPct.toFixed(2)) + '%</td></tr>';
+    }).join('');
+  }
+
+  /** 表示した日(ブラウザの時計)の月から monthsBack か月前までの 'YYYY-MM' を新しい順に返す */
+  function lvsMonths(monthsBack) {
+    var now = new Date();
+    var out = [];
+    for (var i = 0; i <= monthsBack; i++) {
+      var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'));
+    }
+    return out;
+  }
+
+  function renderLvsMonthBtns(months) {
+    $('lvsMonthBtns').innerHTML = months.map(function (m) {
+      var p = m.split('-');
+      return '<button class="btn month-btn" type="button" data-month="' + m + '" aria-pressed="' +
+        String(m === lvsRankState.month) + '">' + Number(p[0]) + '年' + Number(p[1]) + '月</button>';
+    }).join('');
+  }
+
+  /** 列のフィルタの選択肢。値 '' = すべて、LVS_NONE = —(値なし) */
+  function renderLvsFilters() {
+    var opts = {
+      topix: [['', 'すべて'], ['Y', 'TOPIX'], ['N', '— (TOPIX以外)']],
+      ev: [['', 'すべて']].concat(LVS_EV_ORDER.map(function (k) { return [k, LVS_EV_LABEL[k]]; }))
+        .concat([[LVS_NONE, '—']]),
+      grp: [['', 'すべて']].concat(LVS_GRP_ORDER.map(function (k) { return [k, LVS_GRP_LABEL[k]]; }))
+        .concat([[LVS_NONE, '—']]),
+      rank: [['', 'すべて'], ['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D'], ['E', 'E'], [LVS_NONE, '—']],
+    };
+    Array.prototype.forEach.call($('lvsColFilters').querySelectorAll('select'), function (sel) {
+      var key = sel.getAttribute('data-filter');
+      sel.innerHTML = opts[key].map(function (o) {
+        return '<option value="' + esc(o[0]) + '"' + (lvsRankState.filters[key] === o[0] ? ' selected' : '') + '>' +
+          esc(o[1]) + '</option>';
+      }).join('');
+    });
+  }
+
+  function lvsPass(r) {
+    var f = lvsRankState.filters;
+    function hit(want, v) {
+      if (!want) return true;
+      if (want === LVS_NONE) return v === null || v === undefined || v === '';
+      return v === want;
+    }
+    return hit(f.topix, r.isTopix) && hit(f.ev, r.ev) && hit(f.grp, r.grp) && hit(f.rank, r.rank);
+  }
+
+  function renderLvsRank(d) {
+    var cols = lvsRankCols();
+    var months = lvsMonths(d.monthsBack);
+    if (months.indexOf(lvsRankState.month) < 0) lvsRankState.month = months[0];   // 最初は今月
+    renderLvsMonthBtns(months);
+    renderLvsFilters();
+    var inMonth = d.rows.filter(function (r) { return r.subDate && r.subDate.slice(0, 7) === lvsRankState.month; });
+    var rows = inMonth.filter(lvsPass);
+    lvsRankState.cols = cols;
+    lvsRankState.rows = rows;   // CSV も表に出している分だけ
+    var ranked = rows.filter(function (r) { return r.rank; }).length;
+    var filtered = rows.length !== inMonth.length;
+    $('lvsRankCount').textContent = rows.length.toLocaleString('ja-JP') + '件' +
+      (filtered ? '(この月 ' + inMonth.length.toLocaleString('ja-JP') + '件のうち)' : '') +
+      '・ランクあり ' + ranked.toLocaleString('ja-JP') + '件';
+    $('lvsRankMeta').textContent = '提出日が' + d.monthsBack + 'か月前の月初以降。全' + d.count.toLocaleString('ja-JP') + '件';
+    // 月やフィルタを切り替えても、見出しで選んだ並び順を保つ
+    var th = $('lvsRankTable').querySelector('th[aria-sort]');
+    renderTable($('lvsRankTable'), cols, rows, th
+      ? { sortKey: th.getAttribute('data-key'), sortAsc: th.getAttribute('aria-sort') === 'ascending' }
+      : {});
+    renderLvsRankLegend(d.rankTable);
+  }
+
+  function loadLvsRank(force) {
+    if (cache.lvsRank && !force) { renderLvsRank(cache.lvsRank); return; }
+    $('lvsRankCount').textContent = '読み込み中…';
+    api(BASE_PATH + '/api/demand/lvs-rank').then(function (d) {
+      cache.lvsRank = d;
+      renderLvsRank(d);
+    }).catch(function (e) { fail($('lvsRankCount'), e); });
+  }
+
   function init() {
     LOADERS.signal = loadSignals;
     LOADERS.watchlist = loadWatchlist;
+    LOADERS.lvsrank = loadLvsRank;
 
     $('tabs').addEventListener('click', function (ev) {
       var t = ev.target.closest ? ev.target.closest('.tab') : null;
@@ -1320,6 +1511,21 @@
     $('allCsvBtn').addEventListener('click', function () {
       if (allState.cols) downloadCsv('demand_signals_all', allState.cols, allState.rows);
     });
+    $('lvsColFilters').addEventListener('change', function (ev) {
+      var sel = ev.target;
+      if (!sel || !sel.getAttribute('data-filter') || !cache.lvsRank) return;
+      lvsRankState.filters[sel.getAttribute('data-filter')] = sel.value;
+      renderLvsRank(cache.lvsRank);
+    });
+    $('lvsMonthBtns').addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('.month-btn') : null;
+      if (!b || !cache.lvsRank) return;
+      lvsRankState.month = b.getAttribute('data-month');
+      renderLvsRank(cache.lvsRank);
+    });
+    $('lvsRankCsvBtn').addEventListener('click', function () {
+      if (lvsRankState.cols) downloadCsv('demand_lvs_rank', lvsRankState.cols, lvsRankState.rows);
+    });
     $('sheetCsvBtn').addEventListener('click', function () {
       if (sheetState.cols) downloadCsv('demand_watchlist', sheetState.cols, sheetState.rows);
     });
@@ -1341,7 +1547,7 @@
       renderDataMeta();
       renderCalib();
       var hash = (location.hash || '').replace('#', '');
-      showTab(['signal', 'watchlist'].indexOf(hash) >= 0 ? hash : 'signal');
+      showTab(['signal', 'watchlist', 'lvsrank'].indexOf(hash) >= 0 ? hash : 'signal');
     }).catch(function (e) {
       fail($('dataMeta'), e);
       // しきい値が取れないと「疑う列」の判定ができない。点灯だけ出すより黙って止める

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>シグナル | 大福帳</title>
 <link rel="stylesheet" href="/style.css?v=20261021a">
-<link rel="stylesheet" href="/demand.css?v=20261021a">
+<link rel="stylesheet" href="/demand.css?v=20261206e">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 12L6 7l3 3 5-7' fill='none' stroke='%232a78d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -49,6 +49,9 @@
     </button>
     <button class="tab" data-tab="watchlist" aria-selected="false" type="button">
       ウォッチリスト<span class="tab-sub">第二階層</span>
+    </button>
+    <button class="tab" data-tab="lvsrank" aria-selected="false" type="button">
+      大量保有<span class="tab-sub">ランク</span>
     </button>
   </nav>
 
@@ -173,10 +176,38 @@
     </details>
   </section>
 
+  <!-- ==================== 大量保有のランク(2026-12-06) ====================
+       直近の大量保有報告書 1通 = 1行。種類(新規/増加)とグループから A〜E のランクを付ける。
+       ランクの対応は demandQuery.js の LVS_RANK が唯一の定義場所。 -->
+  <section class="pane" id="paneLvsRank" hidden>
+    <h2>大量保有報告書 <span class="h2-note" id="lvsRankMeta"></span></h2>
+    <div class="month-filter" id="lvsMonthBtns" role="group" aria-label="提出月で絞り込む"></div>
+    <div class="col-filter" id="lvsColFilters">
+      <label class="opt">TOPIX <select class="btn" data-filter="topix"></select></label>
+      <label class="opt">種類 <select class="btn" data-filter="ev"></select></label>
+      <label class="opt">グループ <select class="btn" data-filter="grp"></select></label>
+      <label class="opt">ランク <select class="btn" data-filter="rank"></select></label>
+    </div>
+    <div class="result-bar">
+      <span class="result-count" id="lvsRankCount"></span>
+      <span class="spacer"></span>
+      <button class="btn" id="lvsRankCsvBtn" type="button">CSV</button>
+    </div>
+    <div class="table-wrap tall">
+      <table id="lvsRankTable"><thead></thead><tbody></tbody></table>
+    </div>
+    <details class="sub" id="lvsRankLegend">
+      <summary>ランクの対応</summary>
+      <div class="table-wrap">
+        <table id="lvsRankLegendTable"><thead></thead><tbody></tbody></table>
+      </div>
+    </details>
+  </section>
+
   <footer class="calib" id="calib"></footer>
 
 </div>
 <script src="/demandChart.js?v=20261015y"></script>
-<script src="/demand.js?v=20261122a"></script>
+<script src="/demand.js?v=20261206e"></script>
 </body>
 </html>

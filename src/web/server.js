@@ -875,6 +875,25 @@ app.get('/api/demand/signals/all', async (req, res, next) => {
   }
 });
 
+//---------------------------------------------------------- 大量保有タブ(2026-12-06)
+// 直近の大量保有報告書の一覧に、種類・グループ・ランク(demandQuery.LVS_RANK)を付けたもの。
+// 設計は claude/lvs_rank_tab_design.md。
+app.get('/api/demand/lvs-rank', async (req, res, next) => {
+  try {
+    const rows = await withCache('demand:lvsRank', CACHE_TTL_MS, () =>
+      db.withConnection((conn) => demandQuery.fetchLvsRankList(conn))
+    );
+    res.json({
+      monthsBack: demandQuery.LVS_RANK_MONTHS_BACK,
+      rankTable: demandQuery.LVS_RANK,
+      count: rows.length,
+      rows,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 app.get('/api/demand/supplementary', async (req, res, next) => {
   try {
     const rows = await withCache('demand:supplementary', CACHE_TTL_MS, () =>

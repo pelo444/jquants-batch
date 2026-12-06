@@ -195,3 +195,20 @@ details.sub[open] > summary { margin-bottom: 6px; }
 
 /* 信用残の要確認(marginCheck.js)。鮮度の枠の中なので左右の余白は枠に合わせる */
 .freshness .margin-warn { margin: 8px 0 0; }
+
+/* 大量保有のランク(2026-12-06)。強調は背景色だけで行い、文字の太さ・大きさは変えない */
+td.lvs-rank { text-align: center; }
+td.lvs-rank span { display: inline-block; min-width: 1.6em; padding: 0 4px; border-radius: 3px; }
+.lvs-rank-A { background: var(--sel-wash); }
+.lvs-rank-B { background: var(--tag-wash); }
+
+/* 大量保有タブの提出月ボタン(2026-12-06)。選んでいる月は背景色で示す */
+.month-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.month-filter .month-btn[aria-pressed="true"] { background: var(--sel-wash); }
+
+/* 大量保有タブの列フィルタと、種類の囲み(2026-12-06)。ランクの囲みと同じ形。文字の太さ・大きさは変えない */
+.col-filter { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 8px; align-items: center; }
+.ev-box { display: inline-block; padding: 0 4px; border-radius: 3px; }
+.ev-new { background: rgba(194,166,73,0.45); }
+.ev-inc { background: rgba(74,107,58,0.30); }
+.ev-dec { background: rgba(163,67,47,0.30); }
