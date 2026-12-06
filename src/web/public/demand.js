@@ -24,7 +24,7 @@
   var meta = null;            // /api/demand/meta
   var P = {};                 // しきい値
   var cache = {};             // タブごとの取得結果
-  var state = { tab: 'signal', detailCode: null };
+  var state = { tab: 'lvsrank', detailCode: null };   // 最初に開くのは大量保有タブ(2026-12-06)
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -1547,9 +1547,12 @@
       renderDataMeta();
       renderCalib();
       var hash = (location.hash || '').replace('#', '');
-      showTab(['signal', 'watchlist', 'lvsrank'].indexOf(hash) >= 0 ? hash : 'signal');
+      showTab(['signal', 'watchlist', 'lvsrank'].indexOf(hash) >= 0 ? hash : 'lvsrank');
     }).catch(function (e) {
       fail($('dataMeta'), e);
+      // 大量保有タブはしきい値を使わないので、しきい値が取れなくても表示する
+      var h = (location.hash || '').replace('#', '');
+      if (h === '' || h === 'lvsrank') showTab('lvsrank');
       // しきい値が取れないと「疑う列」の判定ができない。点灯だけ出すより黙って止める
       $('signalCount').innerHTML =
         '<span class="status error">しきい値を取得できなかったため表示していません。' +

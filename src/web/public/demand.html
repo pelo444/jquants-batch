@@ -44,19 +44,19 @@
   </section>
 
   <nav class="tabs" id="tabs">
-    <button class="tab" data-tab="signal" aria-selected="true" type="button">
+    <button class="tab" data-tab="lvsrank" aria-selected="true" type="button">
+      大量保有<span class="tab-sub">ランク</span>
+    </button>
+    <button class="tab" data-tab="signal" aria-selected="false" type="button">
       シグナル<span class="tab-sub">第三階層</span>
     </button>
     <button class="tab" data-tab="watchlist" aria-selected="false" type="button">
       ウォッチリスト<span class="tab-sub">第二階層</span>
     </button>
-    <button class="tab" data-tab="lvsrank" aria-selected="false" type="button">
-      大量保有<span class="tab-sub">ランク</span>
-    </button>
   </nav>
 
   <!-- ==================== 第三階層 ==================== -->
-  <section class="pane" id="paneSignal">
+  <section class="pane" id="paneSignal" hidden>
     <h2>ウォッチリストの点灯 <span class="h2-note" id="signalMeta"></span></h2>
     <div class="result-bar">
       <span class="result-count" id="signalCount"></span>
@@ -179,7 +179,7 @@
   <!-- ==================== 大量保有のランク(2026-12-06) ====================
        直近の大量保有報告書 1通 = 1行。種類(新規/増加)とグループから A〜E のランクを付ける。
        ランクの対応は demandQuery.js の LVS_RANK が唯一の定義場所。 -->
-  <section class="pane" id="paneLvsRank" hidden>
+  <section class="pane" id="paneLvsRank">
     <h2>大量保有報告書 <span class="h2-note" id="lvsRankMeta"></span></h2>
     <div class="month-filter" id="lvsMonthBtns" role="group" aria-label="提出月で絞り込む"></div>
     <div class="col-filter" id="lvsColFilters">
@@ -208,6 +208,6 @@
 
 </div>
 <script src="/demandChart.js?v=20261015y"></script>
-<script src="/demand.js?v=20261206e"></script>
+<script src="/demand.js?v=20261206f"></script>
 </body>
 </html>
