@@ -1589,6 +1589,7 @@ async function fetchSupplementary(connection) {
  *   IND_NOACQ 個人に取得の記録がない
  *   OTHER     個人以外・キーワードなし
  * TOPIX: 銘柄マスタの今の規模区分が 'TOPIX%'(提出日時点ではない)。
+ * 上場廃止の銘柄(銘柄マスタの delisted_flag = 'Y')は出さない(2026-12-14)。
  */
 async function fetchLvsRankList(connection) {
   const rows = await selectRows(
@@ -1661,6 +1662,7 @@ async function fetchLvsRankList(connection) {
             e.unlabeled
      FROM e
      JOIN equity_master em ON em.code = e.code
+     WHERE em.delisted_flag = 'N'   -- 上場廃止の銘柄は出さない(2026-12-14)
      ORDER BY e.sub_date DESC, e.doc_id DESC`,
     { monthsBack: LVS_RANK_MONTHS_BACK }
   );
