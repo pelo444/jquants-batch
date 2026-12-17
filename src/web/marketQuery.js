@@ -292,12 +292,19 @@ async function fetchYahooQuote(symbol, nowMs) {
   };
 }
 
+/** fetch の失敗理由。Node の fetch は通信できなかったとき 'fetch failed' だけを返し、本当の理由は err.cause に入る */
+function errText(err) {
+  const c = err && err.cause;
+  const why = c && (c.code || c.message);
+  return why ? `${err.message}: ${why}` : err.message;
+}
+
 /** 日経先物の現在値。取れなかったら niy: null と理由 */
 async function fetchLivePart(nowMs) {
   try {
     return { niy: await fetchYahooQuote('NIY=F', nowMs), errors: [] };
   } catch (err) {
-    return { niy: null, errors: [`日経先物の現在値を取得できませんでした(${err.message})`] };
+    return { niy: null, errors: [`日経先物の現在値を取得できませんでした(${errText(err)})`] };
   }
 }
 
@@ -309,7 +316,7 @@ async function fetchExternalPart(nowMs) {
       out[s.key] = await fetchYahooDaily(s.symbol, nowMs);
     } catch (err) {
       out[s.key] = null;
-      errors.push(`${s.label}を取得できませんでした(${err.message})`);
+      errors.push(`${s.label}を取得できませんでした(${errText(err)})`);
     }
   }));
   return { series: out, errors, fetchedAt: new Date(nowMs).toISOString() };
