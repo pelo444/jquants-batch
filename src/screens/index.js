@@ -1,5 +1,7 @@
 'use strict';
 
+const lvsRank = require('../lvsRank');
+
 /**
  * ふるい(スクリーニング条件)の一覧。SCREEN_MASTER の正本。
  *
@@ -13,6 +15,8 @@
  *       val_text    判断に使う中身を文で(400字まで)
  *       since_date  いつから当てはまっているか(出せなければ NULL。screenDaily.js が引き継ぐ)
  *   ・ファイルの先頭の「--」で始まる行は説明として読み飛ばす
+ *   ・SQLファイルの代わりに buildSql()(SQLを返す関数)を持たせてもよい。
+ *     ほかの処理と定義を共有するふるい(lvs_rank_ab など)はこちら
  *
  * kind: KEEP=当てはまる銘柄を残すふるい / DROP=当てはまる銘柄を外すふるい
  */
@@ -26,5 +30,15 @@ module.exports = [
       '新しい順に2回の決算短信が、どちらも3か月単体の売上高・営業利益とも前年同期より多い(赤字縮小も増益)。' +
       '2回前の決算の開示日から判定日までに、通期営業利益予想の下方修正が無い。',
     sqlFile: 'earn_growth2.sql',
+  },
+  {
+    id: 'lvs_rank_ab',
+    name: '大量保有ランクA・B',
+    kind: 'KEEP',
+    valLabel: '直近60日の一番良いランク(A=1, B=2, C=3, D=4, E=5)',
+    description:
+      '判定日の60日前の翌日〜判定日に提出された大量保有報告書(訂正を除く)に、ランクAかBが1通でもある。' +
+      'ランクはシグナル画面の大量保有タブと同じ(src/lvsRank.js の LVS_RANK)。1銘柄に何通もあれば一番良いランク。',
+    buildSql: lvsRank.buildScreenSql,
   },
 ];

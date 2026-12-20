@@ -98,28 +98,10 @@ const PARAMS = {
 const CALIBRATED_AT = '2026-09-16';
 
 //------------------------------------------------------------------
-// 大量保有タブのランク(唯一の定義場所。2026-12-06 決定)
-//
-// 「種類 × グループ」の10通りを、表X(TOPIX構成銘柄、2021-07〜2026-10 提出分)の
-// 「翌営業日の始値 → 40営業日後の始値」の騰落率の中央値が高い順に並べ、2つずつ A〜E にした。
-// 決まった表として持つ(毎回計算し直さない)。TOPIX構成銘柄でない銘柄にも同じランクを付ける。
-// 新規・増加に当たらない書類(新規で5%超でない・減少・変わらずなど)はランクなし。訂正報告書は一覧に出さない。
-//
-// 表Xを集計した時点のキーワードは「語を含むか」だった。いまのグループ判定は
-// LVS_TEXT_LABEL(ddl/45)の印が POS の文だけをキーワードありにしている。
+// 大量保有タブのランクは src/lvsRank.js に移した(2026-12-20。日次のふるい lvs_rank_ab と共有するため)
 //------------------------------------------------------------------
-const LVS_RANK = {
-  'NEW:IND_MKT':   { rank: 'A', medianPct: 6.40 },
-  'INC:IND_MKT':   { rank: 'A', medianPct: 3.58 },
-  'NEW:IND_NOACQ': { rank: 'B', medianPct: 2.16 },
-  'INC:KW':        { rank: 'B', medianPct: 2.06 },
-  'NEW:KW':        { rank: 'C', medianPct: 1.95 },
-  'INC:OTHER':     { rank: 'C', medianPct: 1.31 },
-  'NEW:OTHER':     { rank: 'D', medianPct: 0.89 },
-  'INC:IND_NOACQ': { rank: 'D', medianPct: 0.20 },
-  'NEW:IND_OFF':   { rank: 'E', medianPct: -0.27 },
-  'INC:IND_OFF':   { rank: 'E', medianPct: -0.93 },
-};
+const lvsRank = require('../lvsRank');
+const LVS_RANK = lvsRank.LVS_RANK;
 
 /** 大量保有タブに出す期間: 表示した日の月の1日から数えて何か月前の1日からか */
 const LVS_RANK_MONTHS_BACK = 6;
@@ -1570,6 +1552,7 @@ async function fetchSupplementary(connection) {
 /**
  * 直近の大量保有報告書の一覧(1行 = 書類1件)に、種類・グループ・ランクを付けて返す。
  *
+ * SQL は src/lvsRank.js の buildLvsDocSql(ふるい lvs_rank_ab と共有)。
  * 期間: 表示した日(日本時間)の月の1日から LVS_RANK_MONTHS_BACK か月前の1日以降に提出された書類。
  * 訂正報告書(大量保有書類種別6)は出さない。
  * 種類(ev。上から順に当てはめる):
@@ -1594,76 +1577,10 @@ async function fetchSupplementary(connection) {
 async function fetchLvsRankList(connection) {
   const rows = await selectRows(
     connection,
-    `WITH docs AS (
-        SELECT p.doc_id, p.code, p.sub_date, p.large_hldg_type_code t,
-               p.total_shs_ratio, p.total_shs_ratio_last
-        FROM large_volume_shareholder p
-        WHERE p.sub_date >= ADD_MONTHS(TRUNC(CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Tokyo' AS DATE), 'MM'), -:monthsBack)
-          AND p.large_hldg_type_code <> '6'   -- 訂正報告書は一覧に出さない(2026-12-06)
-     ), hl AS (
-        SELECT h.doc_id, h.hldr_seq, h.large_hldr_type_code ht, h.shs_ratio, h.shs_ratio_last,
-               CASE WHEN h.hldg_purp LIKE '%重要提案%' OR h.hldg_purp LIKE '%経営%'
-                    THEN STANDARD_HASH(DBMS_LOB.SUBSTR(h.hldg_purp, 32767, 1), 'SHA256') END purp_key,
-               CASE WHEN h.imp_prop LIKE '%重要提案%' OR h.imp_prop LIKE '%経営%'
-                    THEN STANDARD_HASH(DBMS_LOB.SUBSTR(h.imp_prop, 32767, 1), 'SHA256') END imp_key
-        FROM large_volume_shareholder_holder h
-        WHERE h.doc_id IN (SELECT doc_id FROM docs)
-     ), hk AS (
-        -- 表に無い文(取込のあと lvs_text_label_refresh.sql をまだ流していない文)は POS とみなす
-        SELECT hl.doc_id, hl.hldr_seq, hl.ht, hl.shs_ratio, hl.shs_ratio_last,
-               CASE WHEN (hl.purp_key IS NOT NULL AND NVL(lp.label, 'POS') = 'POS')
-                      OR (hl.imp_key  IS NOT NULL AND NVL(li.label, 'POS') = 'POS') THEN 1 ELSE 0 END kw,
-               CASE WHEN (hl.purp_key IS NOT NULL AND lp.text_key IS NULL)
-                      OR (hl.imp_key  IS NOT NULL AND li.text_key IS NULL) THEN 1 ELSE 0 END unlabeled
-        FROM hl
-        LEFT JOIN lvs_text_label lp ON lp.col_name = 'HLDG_PURP' AND lp.text_key = hl.purp_key
-        LEFT JOIN lvs_text_label li ON li.col_name = 'IMP_PROP'  AND li.text_key = hl.imp_key
-     ), acq AS (
-        SELECT doc_id, hldr_seq,
-               MAX(CASE WHEN txn_type_code = '1' AND mkt_code = '1' THEN 1 ELSE 0 END) mb,
-               MAX(CASE WHEN txn_type_code = '1' AND mkt_code = '2' THEN 1 ELSE 0 END) ob
-        FROM large_volume_shareholder_acq_disp
-        WHERE doc_id IN (SELECT doc_id FROM docs)
-        GROUP BY doc_id, hldr_seq
-     ), d AS (
-        SELECT dc.doc_id, dc.code, dc.sub_date, dc.t,
-               COALESCE(dc.total_shs_ratio, CASE WHEN COUNT(*) = 1 THEN SUM(hk.shs_ratio) END) cur,
-               COALESCE(dc.total_shs_ratio_last, CASE WHEN COUNT(*) = 1 THEN SUM(hk.shs_ratio_last) END) lst,
-               MAX(hk.kw) kw, MAX(hk.unlabeled) unlabeled,
-               MAX(CASE WHEN hk.ht = '1' THEN 1 ELSE 0 END) ind,
-               MAX(CASE WHEN hk.ht = '1' AND a.mb = 1 THEN 1 ELSE 0 END) ind_mb,
-               MAX(CASE WHEN hk.ht = '1' AND a.ob = 1 THEN 1 ELSE 0 END) ind_ob
-        FROM docs dc
-        JOIN hk ON hk.doc_id = dc.doc_id
-        LEFT JOIN acq a ON a.doc_id = hk.doc_id AND a.hldr_seq = hk.hldr_seq
-        GROUP BY dc.doc_id, dc.code, dc.sub_date, dc.t, dc.total_shs_ratio, dc.total_shs_ratio_last
-     ), e AS (
-        SELECT d.*,
-               CASE WHEN t IN ('1', '4') AND cur > 0.05 THEN 'NEW'
-                    WHEN t IN ('1', '4') THEN 'NEW_LOW'
-                    WHEN cur > lst THEN 'INC'
-                    WHEN cur < lst AND lst > 0.05 AND cur <= 0.05 THEN 'DEC5'
-                    WHEN cur < lst THEN 'DEC'
-                    WHEN cur = lst THEN 'SAME' END ev
-        FROM d
-     )
-     SELECT e.doc_id,
-            TO_CHAR(e.sub_date, 'YYYY-MM-DD')                         AS sub_date,
-            e.code, em.co_name, em.market_name, em.sector33_name, em.scale_category,
-            CASE WHEN em.scale_category LIKE 'TOPIX%' THEN 'Y' ELSE 'N' END AS is_topix,
-            e.t                                                       AS large_hldg_type_code,
-            e.ev,
-            CASE WHEN e.ev IS NULL OR e.ev NOT IN ('NEW', 'INC') THEN NULL
-                 WHEN e.kw = 1 THEN 'KW'
-                 WHEN e.ind = 1 AND e.ind_mb = 1 THEN 'IND_MKT'
-                 WHEN e.ind = 1 AND e.ind_ob = 1 THEN 'IND_OFF'
-                 WHEN e.ind = 1 THEN 'IND_NOACQ'
-                 ELSE 'OTHER' END                                     AS grp,
-            e.unlabeled
-     FROM e
-     JOIN equity_master em ON em.code = e.code
-     WHERE em.delisted_flag = 'N'   -- 上場廃止の銘柄は出さない(2026-12-14)
-     ORDER BY e.sub_date DESC, e.doc_id DESC`,
+    lvsRank.buildLvsDocSql({
+      docsWhere: "p.sub_date >= ADD_MONTHS(TRUNC(CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Tokyo' AS DATE), 'MM'), -:monthsBack)",
+      orderBy: true,
+    }),
     { monthsBack: LVS_RANK_MONTHS_BACK }
   );
   return rows.map((r) => {

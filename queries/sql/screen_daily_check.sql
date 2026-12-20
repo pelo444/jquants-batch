@@ -28,3 +28,17 @@ WHERE c.screen_id = 'earn_growth2'
   AND c.calc_date = (SELECT MAX(calc_date) FROM screen_daily WHERE screen_id = 'earn_growth2')
   AND c.passed <> p.passed
 ORDER BY change, c.code;
+
+-- 4. 大量保有ランクA・Bに、いま当てはまる銘柄(一番良いランク順、当てはまり始めた日の新しい順)
+SELECT code, co_name, sector33_name, market_name, val_num AS best_rank_n, val_text, since_date
+FROM v_screen_latest
+WHERE screen_id = 'lvs_rank_ab' AND passed = 'Y'
+ORDER BY val_num, since_date DESC, code;
+
+-- 5. 2つのふるいの両方に当てはまる銘柄(掛け合わせの例)
+SELECT e.code, e.co_name, e.sector33_name,
+       e.val_text AS earn_growth2, l.val_text AS lvs_rank_ab
+FROM v_screen_latest e
+JOIN v_screen_latest l ON l.code = e.code AND l.screen_id = 'lvs_rank_ab' AND l.passed = 'Y'
+WHERE e.screen_id = 'earn_growth2' AND e.passed = 'Y'
+ORDER BY l.val_num, e.code;

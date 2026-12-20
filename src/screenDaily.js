@@ -4,6 +4,7 @@
  * ふるい(スクリーニング条件)の日次判定
  *
  * src/screens/index.js に並んだふるいを順に流し、判定結果を SCREEN_DAILY に入れる。
+ * いまのふるい: earn_growth2(直近2回連続増収増益)、lvs_rank_ab(大量保有ランクA・B)
  * 日次バッチ(scripts/run-daily.sh)で、取込(loadDaily.js)の後に動かす。
  *
  * 判定日は、指定が無ければ株価(EQUITY_PRICE_DAILY)の一番新しい日付。
@@ -51,8 +52,9 @@ function parseArgs(argv) {
   return args;
 }
 
-/** 判定SQLを読み、先頭の説明行(--)を落とす */
+/** 判定SQLを読み、先頭の説明行(--)を落とす。buildSql を持つふるいはそれを使う */
 function readScreenSql(screen) {
+  if (typeof screen.buildSql === 'function') return screen.buildSql().trim().replace(/;\s*$/, '');
   const text = fs.readFileSync(path.join(__dirname, 'screens', screen.sqlFile), 'utf8');
   const lines = text.split('\n');
   let i = 0;
