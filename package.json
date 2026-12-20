@@ -7,11 +7,13 @@
   "scripts": {
     "load:initial": "node src/loadInitial.js",
     "load:daily": "node src/loadDaily.js",
+    "screen:daily": "node src/screenDaily.js",
     "chart": "node src/chart.js",
     "check": "node src/check.js",
     "test:check": "node tests/lossChecks.test.js",
     "test:margin": "node tests/marginCheck.test.js",
     "test:journal": "node tests/journalCsv.test.js",
+    "test:inbox": "node tests/stockInbox.test.js",
     "web": "node src/web/server.js"
   },
   "dependencies": {

@@ -40,6 +40,18 @@ cd "${APP_DIR}" || {
 node src/loadDaily.js >> "${LOG_FILE}" 2>&1
 EXIT_CODE=$?
 
+# --- ふるい(スクリーニング条件)の判定 → SCREEN_DAILY ---
+# 取込の一部が失敗しても、入った分で判定する(src/screenDaily.js)
+{
+  echo "----------------------------------------------------"
+  echo "ふるいの判定: $(date '+%Y-%m-%d %H:%M:%S')"
+} >> "${LOG_FILE}"
+node src/screenDaily.js >> "${LOG_FILE}" 2>&1
+SCREEN_EXIT=$?
+if [ ${SCREEN_EXIT} -ne 0 ] && [ ${EXIT_CODE} -eq 0 ]; then
+  EXIT_CODE=${SCREEN_EXIT}
+fi
+
 {
   echo "----------------------------------------------------"
   echo "終了: $(date '+%Y-%m-%d %H:%M:%S') (exit=${EXIT_CODE})"
@@ -53,7 +65,7 @@ find "${LOG_DIR}" -name 'daily_*.log' -type f -mtime "+${LOG_RETENTION_DAYS}" -d
 # cronはコマンドが標準出力/標準エラーに何か出力するとMAILTO宛にメールを送るため、
 # 成功時は何も出力せず、失敗時のみ通知されるようにする。
 if [ ${EXIT_CODE} -ne 0 ]; then
-  echo "jquants-batch 日次投入が失敗しました (exit=${EXIT_CODE})" >&2
+  echo "jquants-batch 日次投入またはふるいの判定が失敗しました (exit=${EXIT_CODE}, ふるい exit=${SCREEN_EXIT})" >&2
   echo "ログ: ${LOG_FILE}" >&2
   # 原因が分かるよう、ログの末尾も通知内容に含める
   tail -n 30 "${LOG_FILE}" >&2
