@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * 上場来高値(終値)を手で記録する(EQUITY_ATH_MANUAL、ddl/48)
+ * 上場来高値を手で記録する(EQUITY_ATH_MANUAL、ddl/48)
+ * 株探などに出ている上場来高値(取引時間中の高値)をそのまま入れる。
  *
  * ふるい ath20 で「2016-08より前は未確認」と出た銘柄を、株探などで確かめて記録する。
  * 同じ銘柄をもう一度記録すると上書きする。
@@ -9,7 +10,7 @@
  * (株探などは見た時点の分割を反映した値を出しているため)。
  *
  * 使い方:
- *   node scripts/record-ath.js <コード> <上場来高値(終値)> [--date YYYY-MM-DD] [--source 株探] [--note メモ]
+ *   node scripts/record-ath.js <コード> <上場来高値> [--date YYYY-MM-DD] [--source 株探] [--note メモ]
  *   例: node scripts/record-ath.js 7203 3891 --date 2024-03-26 --source 株探
  *   コードは4桁でも5桁でもよい(4桁なら末尾に0を付ける)。--date は高値をつけた日(分かれば)。
  */
@@ -26,7 +27,7 @@ function parseArgs(argv) {
     else if (a === '--note') opt.note = argv[++i];
     else pos.push(a);
   }
-  if (pos.length !== 2) throw new Error('使い方: node scripts/record-ath.js <コード> <上場来高値(終値)> [--date YYYY-MM-DD] [--source 株探] [--note メモ]');
+  if (pos.length !== 2) throw new Error('使い方: node scripts/record-ath.js <コード> <上場来高値> [--date YYYY-MM-DD] [--source 株探] [--note メモ]');
   let code = pos[0].trim().toUpperCase();
   if (/^[0-9A-Z]{4}$/.test(code)) code += '0';
   if (!/^[0-9A-Z]{5}$/.test(code)) throw new Error(`コードの形が違います: ${pos[0]}`);
