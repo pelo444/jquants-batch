@@ -102,7 +102,7 @@ function buildLvsDocSql({ docsWhere, orderBy = false }) {
         FROM large_volume_shareholder_holder h
         WHERE h.doc_id IN (SELECT doc_id FROM docs)
      ), hk AS (
-        -- 表に無い文(取込のあと lvs_text_label_refresh.sql をまだ流していない文)は POS とみなす
+        -- 表に無い文(取込のあと日次バッチの印付け src/lvsTextLabel.js がまだ動いていない文)は POS とみなす
         SELECT hl.doc_id, hl.hldr_seq, hl.ht, hl.shs_ratio, hl.shs_ratio_last,
                CASE WHEN (hl.purp_key IS NOT NULL AND NVL(lp.label, 'POS') = 'POS')
                       OR (hl.imp_key  IS NOT NULL AND NVL(li.label, 'POS') = 'POS') THEN 1 ELSE 0 END kw,

@@ -126,8 +126,9 @@
 | ランク | `demandQuery.js` の `LVS_RANK` が唯一の定義場所。TOPIX構成銘柄でない銘柄にも同じランクを付ける |
 | TOPIX | 銘柄マスタの**今の**規模区分が `TOPIX%`。提出日時点の区分ではない |
 
-- 新しい文は毎日の取込で入ってくる。`queries/sql/lvs_text_label_refresh.sql` を流すまでは
-  「未登録の文」になる（取込への組み込みは未対応）。
+- 新しい文は毎日の取込で入ってくる。日次バッチ（`scripts/run-daily.sh`）のふるいの判定（`src/screenDaily.js`）の前処理で
+  `queries/sql/lvs_text_label_refresh.sql` の MERGE を流し、自動の印を付ける（`src/lvsTextLabel.js`、2026-12-20 から）。
+  それまでの間（取込から日次バッチまで）に表示した書類は「未登録の文」になる。手で流すときは `node src/lvsTextLabel.js`。
 - 印を読んで直したら `LVS_TEXT_LABEL.LABEL` を書き換えて `LABELED_BY='MANUAL'` にする。
   `MANUAL` の行は refresh で上書きされない。
 - 「書類」列の書類管理番号は、EDINET の書類閲覧ページ（`https://disclosure2.edinet-fsa.go.jp/WZEK0040.aspx?<DocId>,,`）へのリンク。

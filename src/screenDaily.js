@@ -5,6 +5,9 @@
  *
  * src/screens/index.js に並んだふるいを順に流し、判定結果を SCREEN_DAILY に入れる。
  * いまのふるい: earn_growth2(直近2回連続増収増益)、lvs_rank_ab(大量保有ランクA・B)
+ *
+ * 前処理: ふるいの前に、打ち消しの文の印(LVS_TEXT_LABEL)を更新する(src/lvsTextLabel.js)。
+ *   lvs_rank_ab のキーワードの判定がこの表を使うため。失敗しても、ふるいの判定は続ける。
  * 日次バッチ(scripts/run-daily.sh)で、取込(loadDaily.js)の後に動かす。
  *
  * 判定日は、指定が無ければ株価(EQUITY_PRICE_DAILY)の一番新しい日付。
@@ -23,6 +26,7 @@ const path = require('path');
 
 const db = require('./db');
 const screens = require('./screens');
+const lvsTextLabel = require('./lvsTextLabel');
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -130,6 +134,14 @@ async function main(argv = process.argv.slice(2)) {
 
   const failures = [];
   await db.withConnection(async (connection) => {
+    try {
+      const r = await lvsTextLabel.refresh(connection);
+      log(`前処理 打ち消しの文の印: 新しい文 ${r.added}件(うち肯定以外 ${r.addedNotPos}件)`);
+    } catch (err) {
+      await connection.rollback().catch(() => {});
+      logError(`前処理 打ち消しの文の印: ${err.message}`);
+      failures.push({ id: 'lvs_text_label', message: err.message });
+    }
     await syncMaster(connection, screens);
     const dates = await resolveDates(connection, args);
     if (dates.length === 0 || !dates[0]) {
