@@ -42,3 +42,17 @@ FROM v_screen_latest e
 JOIN v_screen_latest l ON l.code = e.code AND l.screen_id = 'lvs_rank_ab' AND l.passed = 'Y'
 WHERE e.screen_id = 'earn_growth2' AND e.passed = 'Y'
 ORDER BY l.val_num, e.code;
+
+-- 6. 上場来高値(直近20営業日以内)に、いま当てはまる銘柄(最高値に近い順)
+SELECT code, co_name, sector33_name, market_name, val_num AS from_high_pct, val_text, since_date
+FROM v_screen_latest
+WHERE screen_id = 'ath20' AND passed = 'Y'
+ORDER BY val_num DESC, code;
+
+-- 7. 上場来高値の確認待ち: ほかのふるいと掛け合わせて残った銘柄のうち、2016-08より前が未確認のもの
+--    (scripts/record-ath.js で記録する。ここでは earn_growth2 との掛け合わせの例)
+SELECT a.code, a.co_name, a.val_text AS ath20, e.val_text AS earn_growth2
+FROM v_screen_latest a
+JOIN v_screen_latest e ON e.code = a.code AND e.screen_id = 'earn_growth2' AND e.passed = 'Y'
+WHERE a.screen_id = 'ath20' AND a.passed = 'Y' AND a.val_text LIKE '%未確認%'
+ORDER BY a.code;

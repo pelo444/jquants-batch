@@ -41,4 +41,15 @@ module.exports = [
       'ランクはシグナル画面の大量保有タブと同じ(src/lvsRank.js の LVS_RANK)。1銘柄に何通もあれば一番良いランク。',
     buildSql: lvsRank.buildScreenSql,
   },
+  {
+    id: 'ath20',
+    name: '上場来高値(直近20営業日以内)',
+    kind: 'KEEP',
+    valLabel: '判定日の終値の、最高値からの位置(%)',
+    description:
+      '判定日を含む直近20営業日の終値(分割調整後)の最大が、手元の株価(2016-08-01から)の最高値に届いている。' +
+      '2016-08より前から上場している銘柄は、手で記録した上場来高値(EQUITY_ATH_MANUAL、scripts/record-ath.js)と比べる。' +
+      '記録が無いうちは「2016-08より前は未確認」として当てはまる側に入れる。',
+    sqlFile: 'ath20.sql',
+  },
 ];
