@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('assert');
-const { computePositions, valuePosition, realizedByTrade, pnlByCode } = require('../src/web/journalPositions');
+const { computePositions, valuePosition, realizedByTrade, pnlByCode, bizDaysElapsed, exitRuleHits } = require('../src/web/journalPositions');
 
 // 約定の最小形(現物・特定口座)
 let id = 0;
@@ -61,3 +61,21 @@ assert.deepStrictEqual(v, { value: null, pnl: 5000, pnlPct: 10 });
 assert.deepStrictEqual(valuePosition({ kind: 'CASH', qty: 1, avgCost: 1, cost: 1 }, null), { value: null, pnl: null, pnlPct: null });
 
 console.log('journalPositions.test.js: ok');
+
+// 経過営業日: 保有開始日は数えず、その翌営業日から数える
+{
+  const days = ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-20'];
+  assert.strictEqual(bizDaysElapsed('2026-11-16', days), 3);
+  assert.strictEqual(bizDaysElapsed('2026-11-15', days), 4);     // 休日に始めた場合
+  assert.strictEqual(bizDaysElapsed('2026-11-20', days), 0);
+  assert.strictEqual(bizDaysElapsed('2026-11-16', []), null);
+}
+
+// 売買の線: 利確+15%・損切り−8%・期限60営業日(境界は届いた側)
+{
+  assert.deepStrictEqual(exitRuleHits({ pnlPct: 15, bizDays: 10 }), ['TP']);
+  assert.deepStrictEqual(exitRuleHits({ pnlPct: 14.9, bizDays: 59 }), []);
+  assert.deepStrictEqual(exitRuleHits({ pnlPct: -8, bizDays: 60 }), ['SL', 'EXP']);
+  assert.deepStrictEqual(exitRuleHits({ pnlPct: null, bizDays: 61 }), ['EXP']);
+  assert.deepStrictEqual(exitRuleHits({ pnlPct: null, bizDays: null }), []);
+}

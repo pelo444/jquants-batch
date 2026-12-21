@@ -1480,8 +1480,9 @@
   }
 
   function init() {
-    LOADERS.signal = loadSignals;
-    LOADERS.watchlist = loadWatchlist;
+    // 2026-12-17 「小型株大量保有」タブは中身を検討中で表示を止めているので、旧・第三階層の
+    //   クエリを流さない。第二階層はタブごと画面から外した。関数は残してある
+    //   (戻すときは LOADERS.signal = loadSignals; LOADERS.watchlist = loadWatchlist;)
     LOADERS.lvsrank = loadLvsRank;
 
     $('tabs').addEventListener('click', function (ev) {
@@ -1547,7 +1548,7 @@
       renderDataMeta();
       renderCalib();
       var hash = (location.hash || '').replace('#', '');
-      showTab(['signal', 'watchlist', 'lvsrank'].indexOf(hash) >= 0 ? hash : 'lvsrank');
+      showTab(['signal', 'lvsrank'].indexOf(hash) >= 0 ? hash : 'lvsrank');
     }).catch(function (e) {
       fail($('dataMeta'), e);
       // 大量保有タブはしきい値を使わないので、しきい値が取れなくても表示する

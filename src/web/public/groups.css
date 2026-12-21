@@ -31,6 +31,32 @@
 .grp-card .code { font-variant-numeric: tabular-nums; }
 .grp-card .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* ---------- 左上: 受け皿(各画面の＋で放り込んだ銘柄) ---------- */
+.grp-inbox {
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface-1);
+  padding: 8px 10px; margin-bottom: 14px;
+}
+.grp-inbox-head { display: flex; align-items: center; gap: 10px; }
+.grp-inbox-title { font-weight: 600; font-size: 13px; }
+.grp-inbox-list { display: flex; flex-direction: column; margin-top: 6px; max-height: 40vh; overflow-y: auto; }
+.grp-inbox-list:empty { display: none; }
+.ib-row {
+  display: flex; align-items: center; gap: 10px; font-size: 13px;
+  padding: 4px 4px; border-top: 1px solid var(--grid); cursor: pointer;
+}
+.ib-row:hover { background: var(--hover-wash); }
+.ib-row.carded { color: var(--muted); cursor: default; }
+.ib-row.carded:hover { background: none; }
+.ib-row .x {
+  border: 1px solid var(--border); border-radius: 4px; background: var(--page);
+  font: inherit; font-size: 11px; line-height: 1; padding: 2px 5px; cursor: pointer; color: var(--text-secondary);
+}
+.ib-row .x:hover { background: var(--hover-wash); }
+.ib-row .code { font-variant-numeric: tabular-nums; }
+.ib-row .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.ib-row .src { font-size: 11px; color: var(--text-secondary); white-space: nowrap; }
+.ib-row .when { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* ---------- 右: グループの一覧 ---------- */
 .grp-right { width: min(572px, 100%); }
 .grp-tools { display: flex; gap: 6px; margin-bottom: 6px; }

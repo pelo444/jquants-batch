@@ -1029,6 +1029,41 @@
     else showWatch(cur + dir);
   }
 
+  //------ 銘柄グループから入れ替える(グループは /groups で作る。表は ddl/40_stock_group.sql)
+  var watchGroups = [];
+  function loadWatchGroups() {
+    watchApi('GET', '/api/groups')
+      .then(function (j) {
+        watchGroups = (j.groups || []).filter(function (g) { return g.items.length > 0; });
+        var sel = $('watchGroup');
+        sel.innerHTML = '<option value="">グループから入れ替え…</option>' + watchGroups.map(function (g) {
+          return '<option value="' + g.id + '">' + esc(g.name + '(' + g.items.length + ')') + '</option>';
+        }).join('');
+        sel.disabled = watchGroups.length === 0;
+        if (!watchGroups.length) sel.title = j.tableMissing ? '銘柄グループの表がありません' : '銘柄の入ったグループがありません(銘柄グループ画面で作ります)';
+      })
+      .catch(function (e) { $('watchGroup').disabled = true; watchMsg('銘柄グループを読み込めませんでした: ' + e.message); });
+  }
+  $('watchGroup').addEventListener('change', function () {
+    var sel = this;
+    var id = Number(sel.value);
+    var g = null;
+    for (var i = 0; i < watchGroups.length; i++) if (watchGroups[i].id === id) g = watchGroups[i];
+    if (!g) return;
+    watchMsg('');
+    sel.disabled = true;
+    watchApi('PUT', '/api/stockchart/watch', { codes: g.items.map(function (it) { return it.code; }) })
+      .then(function (j) {
+        setWatch(j.items);
+        var msg = '「' + g.name + '」の ' + j.added.length + '銘柄に入れ替えました';
+        if (j.unknown.length) msg += ' ・ 銘柄マスタに無いコード: ' + j.unknown.join(', ');
+        watchMsg(msg);
+        if (watch.items.length) showWatch(0);
+      })
+      .catch(function (e) { watchMsg('入れ替えられませんでした: ' + e.message); })
+      .then(function () { sel.value = ''; sel.disabled = watchGroups.length === 0; sel.blur(); });
+  });
+
   $('watchPrev').addEventListener('click', function () { stepWatch(-1); });
   $('watchNext').addEventListener('click', function () { stepWatch(1); });
   $('watchAddCur').addEventListener('click', function () {
@@ -1093,6 +1128,7 @@
   syncControls();
   renderWatch();
   loadWatch();
+  loadWatchGroups();
   if (initial) load(initial);
   else codeInput.focus();
 })();

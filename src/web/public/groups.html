@@ -6,7 +6,7 @@
 <title>銘柄グループ | 大福帳</title>
 <link rel="stylesheet" href="/style.css?v=20261020a">
 <!-- ?v= は更新のたびに上げる(静的ファイルはブラウザに1時間キャッシュされるため) -->
-<link rel="stylesheet" href="/groups.css?v=20261125c">
+<link rel="stylesheet" href="/groups.css?v=20261217a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='3' width='12' height='10' rx='1.5' fill='none' stroke='%236B705C' stroke-width='1.4'/%3E%3Cpath d='M2 6.5h12M6 6.5V13' stroke='%236B705C' stroke-width='1.2'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -61,6 +61,16 @@
 
   <main class="grp-main">
     <section class="grp-left">
+      <!-- 受け皿: 騰落率一覧・参考情報・シグナルの表の＋で放り込んだ銘柄。表は ddl/46_stock_inbox.sql -->
+      <div class="grp-inbox" id="inboxBox">
+        <div class="grp-inbox-head">
+          <span class="grp-inbox-title">受け皿</span>
+          <span class="meta" id="inboxCount"></span>
+          <span class="spacer"></span>
+          <button class="btn" type="button" id="inboxAllBtn" disabled>全部カードにする</button>
+        </div>
+        <div class="grp-inbox-list" id="inbox"></div>
+      </div>
       <div class="grp-search" id="searchBox">
         <input type="search" id="q" class="lookup-input" placeholder="銘柄コードか企業名の一部" autocomplete="off" spellcheck="false">
         <div class="lookup-pop" id="pop" hidden><ul class="lookup-list" id="popList" role="listbox"></ul><div class="lookup-foot" id="popFoot"></div></div>
@@ -80,6 +90,6 @@
   </main>
 
 </div>
-<script src="/groups.js?v=20261125b"></script>
+<script src="/groups.js?v=20261217a"></script>
 </body>
 </html>

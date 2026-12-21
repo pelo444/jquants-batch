@@ -84,6 +84,38 @@ async function removeWatch(conn, code) {
   return { items: await fetchWatch(conn) };
 }
 
+/**
+ * 入れ替える。いまの一覧を全部消し、渡したコードを渡した順に入れる(銘柄マスタに無いものは入れない)。
+ * 消すのと入れるのは1回の commit にまとめる(途中で失敗したら元の一覧のまま)。
+ * @returns {Promise<{added:string[], unknown:string[], bad:string[], tooMany:boolean, items:object[]}>}
+ */
+async function replaceWatch(conn, input) {
+  const { codes, bad } = parseCodes(input);
+  const tooMany = codes.length > MAX_ADD;
+  const list = codes.slice(0, MAX_ADD);
+  const added = [], unknown = [];
+  let known = new Set();
+  if (list.length) {
+    const binds = {};
+    const ph = list.map((c, i) => { binds['c' + i] = c; return ':c' + i; }).join(',');
+    known = new Set((await conn.execute(
+      `SELECT code FROM equity_master WHERE code IN (${ph})`, binds, OBJ)).rows.map((x) => x.CODE));
+  }
+  try {
+    await conn.execute(`DELETE FROM jnl_chart_watch`);
+    for (const c of list) {
+      if (!known.has(c)) { unknown.push(shortCode(c)); continue; }
+      await conn.execute(`INSERT INTO jnl_chart_watch (code) VALUES (:c)`, { c });
+      added.push(shortCode(c));
+    }
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback().catch(() => {});
+    throw err;
+  }
+  return { added, unknown, bad, tooMany, items: await fetchWatch(conn) };
+}
+
 /** 全部消す */
 async function clearWatch(conn) {
   await conn.execute(`DELETE FROM jnl_chart_watch`);
@@ -91,4 +123,4 @@ async function clearWatch(conn) {
   return { items: [] };
 }
 
-module.exports = { fetchWatch, addWatch, removeWatch, clearWatch, MAX_ADD, _internal: { parseCodes } };
+module.exports = { fetchWatch, addWatch, replaceWatch, removeWatch, clearWatch, MAX_ADD, _internal: { parseCodes } };

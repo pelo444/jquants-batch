@@ -56,3 +56,21 @@ FROM v_screen_latest a
 JOIN v_screen_latest e ON e.code = a.code AND e.screen_id = 'earn_growth2' AND e.passed = 'Y'
 WHERE a.screen_id = 'ath20' AND a.passed = 'Y' AND a.val_text LIKE '%未確認%'
 ORDER BY a.code;
+
+-- 8. +15%までの上に出来高が少ない銘柄(上の出来高が少ない順)
+SELECT code, co_name, sector33_name, market_name, val_num AS days_above, val_text, since_date
+FROM v_screen_latest
+WHERE screen_id = 'overhead15' AND passed = 'Y'
+ORDER BY val_num, code;
+
+-- 9. 4つのふるいの当てはまり方(銘柄ごとに、当てはまったふるいの数の多い順)
+SELECT code, MAX(co_name) AS co_name,
+       COUNT(CASE WHEN passed = 'Y' THEN 1 END) AS n_passed,
+       MAX(CASE WHEN screen_id = 'earn_growth2' THEN passed END) AS earn_growth2,
+       MAX(CASE WHEN screen_id = 'lvs_rank_ab'  THEN passed END) AS lvs_rank_ab,
+       MAX(CASE WHEN screen_id = 'ath20'        THEN passed END) AS ath20,
+       MAX(CASE WHEN screen_id = 'overhead15'   THEN passed END) AS overhead15
+FROM v_screen_latest
+GROUP BY code
+HAVING COUNT(CASE WHEN passed = 'Y' THEN 1 END) >= 3
+ORDER BY n_passed DESC, code;

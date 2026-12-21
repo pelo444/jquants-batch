@@ -22,6 +22,8 @@
  *      データは stockChartQuery.js、描画は public/stockchart.js。設計は claude/stock_chart_design.md。
  *   9. 銘柄グループ(銘柄をグループにまとめ、グループの銘柄コードをカンマ区切りでコピーする)を /groups で行う
  *      扱いは stockGroups.js 冒頭、表は ddl/40_stock_group.sql。
+ *      同じ画面の「受け皿」は、騰落率一覧・参考情報・シグナルの表の＋で放り込んだ銘柄(/api/inbox)。
+ *      扱いは stockInbox.js 冒頭、表は ddl/46_stock_inbox.sql。＋は public/inboxButton.js。
  *
  * 起動:
  *   npm run web                  → http://127.0.0.1:3000
@@ -61,6 +63,7 @@ const stockLookup = require('./stockLookup');
 const stockChartQuery = require('./stockChartQuery');
 const chartWatch = require('./chartWatch');
 const stockGroups = require('./stockGroups');
+const stockInbox = require('./stockInbox');
 const { buildHtml } = require('../chartHtml');
 const { buildPayload } = require('../chartPayload');
 const { BASE_PATH, sendPage, pageNameFor } = require('./basePath');
@@ -1282,6 +1285,19 @@ app.post('/api/stockchart/watch', express.json({ limit: '200kb' }), async (req, 
   }
 });
 
+// 入れ替え(銘柄グループのプルダウンで選んだとき)。いまの一覧は消える
+app.put('/api/stockchart/watch', express.json({ limit: '200kb' }), async (req, res, next) => {
+  try {
+    const input = req.body && req.body.codes;
+    if (input == null || (typeof input !== 'string' && !Array.isArray(input))) {
+      throw new BadRequest('codes(銘柄コードの文字列か配列)がありません');
+    }
+    res.json(await db.withConnection((conn) => chartWatch.replaceWatch(conn, input)));
+  } catch (err) {
+    watchError(err, next);
+  }
+});
+
 app.delete('/api/stockchart/watch/:code', async (req, res, next) => {
   try {
     const raw = String(req.params.code || '').trim();
@@ -1383,6 +1399,53 @@ app.delete('/api/groups/:id/items/:code', async (req, res, next) => {
     res.json(await db.withConnection((conn) => stockGroups.removeItem(conn, id, normalizeCode(raw))));
   } catch (err) {
     groupError(err, next);
+  }
+});
+
+// 受け皿(各画面の＋で放り込む先。銘柄グループ画面の左上に出す)。表は ddl/46_stock_inbox.sql、扱いは stockInbox.js 冒頭
+function inboxError(err, next) {
+  if (err && err.errorNum === 942) {
+    next(new BadRequest('受け皿の表がありません。ddl/46_stock_inbox.sql を GD_JQUANTS で流してください'));
+    return;
+  }
+  next(err);
+}
+
+function inboxCodes(req) {
+  const input = req.body && req.body.codes;
+  if (input == null || (typeof input !== 'string' && !Array.isArray(input))) {
+    throw new BadRequest('codes(銘柄コードの文字列か配列)がありません');
+  }
+  return input;
+}
+
+app.get('/api/inbox', async (req, res, next) => {
+  try {
+    res.json({ items: await db.withConnection((conn) => stockInbox.fetchInbox(conn)) });
+  } catch (err) {
+    // 表がまだ無いときも画面は開けるように、空の一覧と案内を返す
+    if (err && err.errorNum === 942) { res.json({ items: [], tableMissing: true }); return; }
+    next(err);
+  }
+});
+
+app.post('/api/inbox', express.json({ limit: '200kb' }), async (req, res, next) => {
+  try {
+    const input = inboxCodes(req);
+    const source = req.body.source;
+    res.json(await db.withConnection((conn) => stockInbox.addInbox(conn, input, source)));
+  } catch (err) {
+    inboxError(err, next);
+  }
+});
+
+// 外す(✗ の1件も、グループへ組み入れた後のまとめて外すのも同じ)
+app.post('/api/inbox/remove', express.json({ limit: '200kb' }), async (req, res, next) => {
+  try {
+    const input = inboxCodes(req);
+    res.json(await db.withConnection((conn) => stockInbox.removeInbox(conn, input)));
+  } catch (err) {
+    inboxError(err, next);
   }
 });
 

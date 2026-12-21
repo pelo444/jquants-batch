@@ -48,15 +48,19 @@
       大量保有<span class="tab-sub">ランク</span>
     </button>
     <button class="tab" data-tab="signal" aria-selected="false" type="button">
-      シグナル<span class="tab-sub">第三階層</span>
+      小型株大量保有
     </button>
-    <button class="tab" data-tab="watchlist" aria-selected="false" type="button">
+    <!-- 2026-12-17 第二階層はタブごと画面から外した(ソースは残す) -->
+    <button class="tab" data-tab="watchlist" aria-selected="false" type="button" hidden>
       ウォッチリスト<span class="tab-sub">第二階層</span>
     </button>
   </nav>
 
   <!-- ==================== 第三階層 ==================== -->
   <section class="pane" id="paneSignal" hidden>
+    <!-- 2026-12-17 タブ名を「小型株大量保有」に変更。中身は検討中のため旧・第三階層の表示を
+         丸ごと非表示にしている(demand.js が要素IDを参照するので消さずに残す) -->
+    <div id="signalLegacy" hidden>
     <h2>ウォッチリストの点灯 <span class="h2-note" id="signalMeta"></span></h2>
     <div class="result-bar">
       <span class="result-count" id="signalCount"></span>
@@ -101,6 +105,7 @@
         <table id="allTable"><thead></thead><tbody></tbody></table>
       </div>
     </details>
+    </div><!-- /signalLegacy -->
   </section>
 
   <!-- ==================== 第二階層 ==================== -->
@@ -208,6 +213,7 @@
 
 </div>
 <script src="/demandChart.js?v=20261015y"></script>
-<script src="/demand.js?v=20261206f"></script>
+<script src="/demand.js?v=20261217a"></script>
+<script src="/inboxButton.js?v=20261217a" data-source="demand"></script>
 </body>
 </html>

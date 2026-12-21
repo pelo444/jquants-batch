@@ -322,7 +322,46 @@ function pnlByCode(positions, quotes, realized) {
   return out;
 }
 
+/**
+ * 売買ルール(docs/PROGRESS.md No.18、2026-12-20決定。理想の売買の定義 claude/ideal_move_definition.md と同じ):
+ *   利確+15%・損切り−8%・期限60営業日。
+ * 保有タブで、この線に届いた銘柄を目立たせる。
+ */
+const EXIT_RULE = { takeProfitPct: 15, stopLossPct: -8, maxBizDays: 60 };
+
+/**
+ * 保有開始日の翌営業日から今日までの営業日数(保有開始日は数えない)。
+ * @param {string} firstDate 'YYYY-MM-DD'
+ * @param {string[]} bizDays 営業日('YYYY-MM-DD')の昇順。今日より後は入れない
+ * @returns {number|null} 営業日が渡されていなければ null
+ */
+function bizDaysElapsed(firstDate, bizDays) {
+  if (!firstDate || !bizDays || !bizDays.length) return null;
+  let lo = 0;
+  let hi = bizDays.length;
+  while (lo < hi) {           // firstDate より後の最初の位置
+    const mid = (lo + hi) >> 1;
+    if (bizDays[mid] <= firstDate) lo = mid + 1; else hi = mid;
+  }
+  return bizDays.length - lo;
+}
+
+/**
+ * 売買の線に届いているか。届いたものを 'TP'(利確) 'SL'(損切り) 'EXP'(期限) で返す。
+ * 損益率は最新の終値で見たもの(日中の高値・安値では見ない)。
+ */
+function exitRuleHits({ pnlPct, bizDays }, rule = EXIT_RULE) {
+  const hits = [];
+  if (pnlPct !== null && pnlPct !== undefined) {
+    if (pnlPct >= rule.takeProfitPct) hits.push('TP');
+    if (pnlPct <= rule.stopLossPct) hits.push('SL');
+  }
+  if (bizDays !== null && bizDays !== undefined && bizDays >= rule.maxBizDays) hits.push('EXP');
+  return hits;
+}
+
 module.exports = {
   computePositions, summarizeRealized, valuePosition, realizedByTrade, pnlByCode,
+  EXIT_RULE, bizDaysElapsed, exitRuleHits,
   _internal: { splitFactorAfter },
 };

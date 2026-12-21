@@ -2,6 +2,10 @@
  * 銘柄グループ(/groups)。
  *   上: 33業種かタグを選んで「銘柄一覧を表示」で表を出し、チェックした銘柄を「カードにする」でカードに足す
  *       (2026-11-25 銘柄購入から移した。API は銘柄購入と共用の /api/purchase/meta・stocks・avoid)。
+ *   左上: 受け皿。騰落率一覧・参考情報・シグナルの表の＋(inboxButton.js)で放り込んだ銘柄が並ぶ。
+ *       行を押すとカードになる(「全部カードにする」で全部)。✗ で受け皿から外す。
+ *       受け皿から来たカードをグループに「追加」すると、その銘柄は受け皿から消える。
+ *       サーバー側の扱いは src/web/stockInbox.js 冒頭。
  *   左: 銘柄コードか企業名の一部を入れて候補から選ぶと、下に横長カードが積み上がる。✗ でカードを消す。
  *   右: グループの一覧。＋ で作る、行を押して選び − で削除・編集で名前を変える。
  *       各行の「追加」で、いま出ているカードの銘柄をそのグループに足す(足したらカードは消える)。
@@ -16,7 +20,8 @@
   var $ = function (id) { return document.getElementById(id); };
 
   var groups = [];
-  var cards = [];          // { code, shortCode, name }
+  var cards = [];          // { code, shortCode, name, fromInbox }
+  var inbox = [];          // 受け皿 { code, shortCode, name, source, sourceLabel, addedAt }
   var selectedId = null;
   var openIds = {};        // 開いているグループ
   var creating = false;    // ＋ の入力欄を出しているか
@@ -79,6 +84,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('.grp-add'), function (b) { b.disabled = cards.length === 0; });
     // 業種・タグの表で、カードになっている銘柄の印を付け直す
     if (results.length) renderResults();
+    renderInbox();
   }
 
   $('cards').addEventListener('click', function (e) {
@@ -92,6 +98,79 @@
   function hasCard(code) {
     for (var i = 0; i < cards.length; i++) if (cards[i].code === code) return true;
     return false;
+  }
+
+  //---------------------------------------------------------- 受け皿
+  function renderInbox() {
+    $('inboxCount').textContent = inbox.length ? inbox.length + '銘柄' : '空です(各画面の表の＋で入ります)';
+    var rest = 0;
+    $('inbox').innerHTML = inbox.map(function (it) {
+      var on = hasCard(it.code);
+      if (!on) rest++;
+      return '<div class="ib-row' + (on ? ' carded' : '') + '" data-code="' + esc(it.code) + '"' +
+        (on ? '' : ' title="カードにする"') + '>' +
+        '<button class="x" type="button" title="受け皿から外す" aria-label="' + esc(it.shortCode) + ' を受け皿から外す">✗</button>' +
+        '<span class="code">' + esc(it.shortCode) + '</span><span class="name">' + esc(it.name) + '</span>' +
+        '<span class="src">' + (on ? 'カードあり' : esc(it.sourceLabel)) + '</span>' +
+        '<span class="when">' + esc(it.addedAt || '') + '</span></div>';
+    }).join('');
+    $('inboxAllBtn').disabled = rest === 0;
+  }
+
+  function inboxToCard(it) {
+    if (hasCard(it.code)) return false;
+    cards.push({ code: it.code, shortCode: it.shortCode, name: it.name, fromInbox: true });
+    return true;
+  }
+
+  $('inbox').addEventListener('click', function (e) {
+    var row = e.target.closest('.ib-row');
+    if (!row) return;
+    var code = row.getAttribute('data-code');
+    if (e.target.closest('.x')) {
+      if (busy) return;
+      run(api('POST', '/api/inbox/remove', { codes: [code] })).then(function (j) {
+        inbox = j.items || [];
+        renderInbox();
+      }, function () {});
+      return;
+    }
+    for (var i = 0; i < inbox.length; i++) {
+      if (inbox[i].code === code) { if (inboxToCard(inbox[i])) { renderCards(); renderPop(); } break; }
+    }
+  });
+
+  $('inboxAllBtn').addEventListener('click', function () {
+    var n = 0;
+    inbox.forEach(function (it) { if (inboxToCard(it)) n++; });
+    if (!n) return;
+    renderCards();
+    renderPop();
+    status('受け皿の ' + n + '銘柄をカードにしました。右のグループの「追加」で組み入れます');
+  });
+
+  /** グループに入った(すでに入っていた分も含む)受け皿から来た銘柄を、受け皿から消す */
+  function dropFromInbox(addedCards, j) {
+    var done = {};
+    j.added.concat(j.already).forEach(function (c) { done[c] = true; });
+    var codes = addedCards.filter(function (c) { return c.fromInbox && done[c.shortCode]; })
+      .map(function (c) { return c.code; });
+    if (!codes.length) return;
+    api('POST', '/api/inbox/remove', { codes: codes }).then(function (r) {
+      inbox = r.items || [];
+      renderInbox();
+    }, function (e) { flash('受け皿から外せませんでした: ' + e.message); });
+  }
+
+  function loadInbox() {
+    api('GET', '/api/inbox').then(function (j) {
+      inbox = j.items || [];
+      renderInbox();
+      if (j.tableMissing) {
+        $('inboxCount').textContent = '';
+        flash('受け皿の表がありません。ddl/46_stock_inbox.sql を GD_JQUANTS で流してください');
+      }
+    }, function (e) { flash('受け皿を読み込めませんでした: ' + e.message); });
   }
 
   //---------------------------------------------------------- 入力欄と候補
@@ -302,7 +381,9 @@
     var g = findGroup(id);
     if (!g || !cards.length || busy) return;
     var codes = cards.map(function (c) { return c.code; });
+    var sent = cards.slice();
     run(api('POST', '/api/groups/' + id + '/items', { codes: codes })).then(function (j) {
+      dropFromInbox(sent, j);
       cards = [];
       renderCards();
       renderPop();
@@ -564,6 +645,7 @@
   //---------------------------------------------------------- 起動
   renderCards();
   renderGroups();
+  loadInbox();
   api('GET', '/api/groups').then(function (j) {
     groups = j.groups || [];
     renderGroups();
