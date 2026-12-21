@@ -161,7 +161,7 @@
     Object.keys(panes).forEach(function (k) { $(panes[k]).hidden = k !== name; });
     if (!loaded[name]) {
       loaded[name] = true;
-      ({ positions: loadPositions, decisions: loadDecisions, notes: loadNotes, questions: loadQuestions, import: loadImports, account: loadAccount })[name]();
+      ({ positions: loadPositions, decisions: function () { loadBuyLists(); loadDecisions(); }, notes: loadNotes, questions: loadQuestions, import: loadImports, account: loadAccount })[name]();
     }
     try { history.replaceState(null, '', '#' + name); } catch (e) { /* noop */ }
   }
@@ -215,6 +215,13 @@
     } else {
       html += '<span class="pending">「口座」タブで元手を記録すると、まだ使っていない元手が出ます</span>';
     }
+    var rule = r.exitRule;
+    if (rule && r.positions.length) {
+      var nHit = r.positions.filter(function (p) { return p.exitHits && p.exitHits.length; }).length;
+      html += '<span class="exit-note" title="損益率は最新の終値で判定。経過は保有開始日の翌営業日から今日までの営業日">' +
+        '利確+' + rule.takeProfitPct + '%・損切り' + String(rule.stopLossPct).replace('-', '−') + '%・期限' + rule.maxBizDays +
+        '営業日に届いた銘柄 <b>' + nHit + '</b>件' + (nHit ? '(色付きの行)' : '') + '</span>';
+    }
     $('posSummary').innerHTML = html;
 
     $('posWarnings').innerHTML = r.warnings.length
@@ -243,10 +250,21 @@
         '<th class="num-col" title="損益率 ÷ ボラティリティ(週)。1週間の普段の値動きの何倍か">普段の何週分</th>' +
         '<th>判断・メモ</th></tr></thead><tbody>' +
         r.positions.map(function (p) {
-          return '<tr><td data-label="口座">' + esc(p.account) + ' <span class="kind">' + esc(LABELS.kind[p.kind]) + '</span></td>' +
+          var hits = p.exitHits || [];
+          // 行の色は 損切り > 利確 > 期限 の順で1つ。印は届いたものを全部出す
+          var rowCls = hits.indexOf('SL') >= 0 ? 'exit-sl' : hits.indexOf('TP') >= 0 ? 'exit-tp' : hits.indexOf('EXP') >= 0 ? 'exit-exp' : '';
+          var hitBadges = hits.map(function (h) {
+            var label = h === 'TP' ? '利確+' + rule.takeProfitPct + '%'
+              : h === 'SL' ? '損切り' + String(rule.stopLossPct).replace('-', '−') + '%'
+              : '期限' + rule.maxBizDays + '営業日';
+            return '<span class="exit-badge ' + h + '" title="売買の線に届いています">' + esc(label) + '</span>';
+          }).join('');
+          var elapsed = p.bizDays === null || p.bizDays === undefined ? ''
+            : '<span title="保有開始日の翌営業日から今日までの営業日">（' + p.bizDays + '日経過）</span>';
+          return '<tr' + (rowCls ? ' class="' + rowCls + '"' : '') + '><td data-label="口座">' + esc(p.account) + ' <span class="kind">' + esc(LABELS.kind[p.kind]) + '</span></td>' +
             '<td class="code" data-label="コード">' + esc(short(p.code)) + '</td><td class="name" data-label="銘柄">' + esc(p.name || '') +
             (p.splitAdjusted ? '<span class="badge" title="取得後に分割があり、数量と単価を今の株数に直しています">分割調整</span>' : '') +
-            '<div class="sub">' + esc(p.firstDate) + ' から</div></td>' +
+            '<div class="sub">' + esc(p.firstDate) + elapsed + '</div>' + (hitBadges ? '<div>' + hitBadges + '</div>' : '') + '</td>' +
             '<td class="num-col" data-label="数量">' + num(p.qty) + '</td><td class="num-col" data-label="平均取得単価">' + price(p.avgCost) + '</td>' +
             '<td class="num-col" data-label="' + esc(closeHead) + '">' + price(p.close) +
               (p.closeDate !== mainDate ? '<div class="sub">' + esc(p.closeDate || '終値なし') + '</div>' : '') + '</td>' +
@@ -451,7 +469,7 @@
       ')から開きました。記録すると、その時点のファンダメンタル・テクニカル・チェックの値も残します。 ' +
       '<button class="link" type="button" id="cancelFromCheck">値を残さない</button>';
     $('cancelFromCheck').onclick = clearFromCheck;
-    f.scrollIntoView({ block: 'start' });
+    buyListsReady.then(function () { f.scrollIntoView({ block: 'start' }); });
   }
   function clearFromCheck() {
     fromCheck = null;
@@ -474,6 +492,7 @@
       var dts = tagSyncText(r.tagSync);
       var snapText = '';
       var snapErr = false;
+      var fromList = fromCheck ? fromCheck.listId : null;
       if (fromCheck) {
         setStatus('decisionStatus', '判断時の値を残しています…');
         try {
@@ -499,6 +518,7 @@
       showCodeHistory(null);
       document.querySelectorAll('#emotionChips .chip').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
       setSupersede(null);
+      loadBuyLists(fromList);
       loadDecisions();
       refreshCodeOptions();   // 最新の行動が変わる
     } catch (e) {
@@ -525,6 +545,93 @@
   function onDecisionActionChange() {
     fillDecisionCodes();
     loadDecisions();
+  }
+
+  //------------------------------------------------------------------ 購入検討リストごとの判断(注文のときに見る表)
+  var buyLists = [];
+  var buyListsJson = '';
+  var buyListsReady = Promise.resolve();   // 表が出そろうまで、下の要素への画面送りを待つために使う
+
+  function yenPrice(v) { return v === null || v === undefined ? '—' : num(v, v % 1 ? 1 : 0) + '円'; }
+  /** 損切り価格は計算した値なので、損失回避チェックの表と同じ丸めで出す */
+  function yenStop(v) { return v === null || v === undefined ? '—' : num(v, v < 1000 ? 1 : 0) + '円'; }
+
+  /** selectId を渡すとそのリストを選ぶ。渡さなければ今の選択のまま(初回は最後に判断を書いたリスト) */
+  function loadBuyLists(selectId) {
+    buyListsReady = (async function () {
+      try {
+        var r = await api('GET', BASE_PATH + '/api/journal/buy-lists');
+        var json = JSON.stringify(r.lists);
+        if (json === buyListsJson && !selectId) { setStatus('buyListStatus', ''); return; }
+        buyListsJson = json;
+        buyLists = r.lists;
+        var sel = $('buyListSel');
+        var want = String(selectId || sel.value || '');
+        sel.innerHTML = buyLists.map(function (l) {
+          return '<option value="' + l.listId + '">' + esc(l.name) + '(' + l.rows.length + '銘柄)' + (l.closed ? ' ・ 検討終了' : '') + '</option>';
+        }).join('');
+        sel.hidden = !buyLists.length;
+        if (buyLists.some(function (l) { return String(l.listId) === want; })) sel.value = want;
+        setStatus('buyListStatus', '');
+        renderBuyList();
+      } catch (e) {
+        setStatus('buyListStatus', '一覧を読み込めませんでした: ' + e.message, true);
+      }
+    })();
+    return buyListsReady;
+  }
+
+  function renderBuyList() {
+    var id = $('buyListSel').value;
+    var l = buyLists.filter(function (x) { return String(x.listId) === id; })[0];
+    $('buyListWrap').hidden = !l;
+    if (!l) { setStatus('buyListStatus', '購入検討リストから記録した判断はまだありません'); return; }
+    $('buyListTable').innerHTML = '<thead><tr><th>コード</th><th>銘柄</th><th>行動</th><th class="num-col">株数</th>' +
+      '<th class="num-col">買値</th><th class="num-col">買う額</th><th class="num-col">損切り価格</th><th>理由・条件</th><th>判断</th></tr></thead><tbody>' +
+      l.rows.map(function (r) {
+        var o = r.order || {};
+        return '<tr' + (r.action === 'PASS' ? ' class="pass"' : '') + '><td class="code" data-label="コード">' + esc(short(r.code)) + '</td>' +
+          '<td class="name" data-label="銘柄" title="' + esc(r.name || '') + '">' + esc(r.name || '') + '</td>' +
+          '<td data-label="行動"><span class="act ' + r.action + '">' + esc(LABELS.action[r.action]) + '</span></td>' +
+          '<td class="num-col key" data-label="株数">' + (o.shares ? num(o.shares) + '株' : '—') + '</td>' +
+          '<td class="num-col key" data-label="買値">' + yenPrice(o.price) + '</td>' +
+          '<td class="num-col" data-label="買う額">' + (o.yen ? yen(o.yen) + '円' : '—') + '</td>' +
+          '<td class="num-col" data-label="損切り価格">' + yenStop(o.stopPrice) +
+            (o.stopPct !== null && o.stopPct !== undefined ? '(−' + o.stopPct + '%)' : '') + '</td>' +
+          '<td class="wrap why" data-label="理由・条件">' + esc(r.reasonText) +
+            (r.conditions ? '<div class="cond">' + esc(r.conditions) + '</div>' : '') +
+            (r.sizeNote && !o.noteIsTemplate ? '<div class="cond">サイズ: ' + esc(r.sizeNote) + '</div>' : '') + '</td>' +
+          '<td data-label="判断"><button class="link" type="button" data-goto-card="' + r.decisionId + ':' + esc(r.code) +
+            '" title="この判断のカードへ">#' + r.decisionId + '</button> ' + esc(r.decisionDate.slice(5)) + '</td></tr>';
+      }).join('') + '</tbody>' +
+      (l.buyCount ? '<tfoot><tr><td colspan="5">買う額の合計(' + l.buyCount + '銘柄' +
+        (l.unknownYen ? '。金額の無い ' + l.unknownYen + '銘柄を除く' : '') + ')</td>' +
+        '<td class="num-col">' + yen(l.totalYen) + '円</td><td colspan="3"></td></tr></tfoot>' : '');
+  }
+
+  /** 表の #番号 から、下の判断のカードへ送る。絞り込みで出ていなければ、その銘柄で絞り直す */
+  async function gotoCard(id, code) {
+    var find = function () { return document.querySelector('.dcard[data-id="' + id + '"]'); };
+    if (!find()) {
+      $('decisionAction').value = '';
+      fillDecisionCodes();
+      setCodeSelect($('decisionFilter'), code);
+      await loadDecisions();
+    }
+    var card = find();
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  /** カードの見出しの下に出す、株数・買値・損切り価格 */
+  function orderHtml(o) {
+    if (!o) return '';
+    var parts = [];
+    if (o.shares) {
+      parts.push('<span class="key">' + num(o.shares) + '株' + (o.price ? ' × ' + yenPrice(o.price) : '') + '</span>' +
+        (o.yen ? '<span>買う額 ' + yen(o.yen) + '円</span>' : ''));
+    }
+    if (o.stopPct !== null) parts.push('<span>損切り ' + (o.stopPrice ? yenStop(o.stopPrice) + '(−' + o.stopPct + '%)' : o.stopPct + '%下') + '</span>');
+    return '<div class="dorder">' + parts.join('') + '</div>';
   }
 
   var decisionCache = [];
@@ -621,8 +728,10 @@
         chips += chip('想定', (d.expectRetPct !== null ? d.expectRetPct + '%' : '—') +
           (d.horizonWeeks !== null ? ' / ' + d.horizonWeeks + '週' : ''));
       }
-      if (d.plannedStopPct !== null) chips += chip('損切り', d.plannedStopPct + '%下');
-      if (d.sizeNote) chips += chip('サイズ', esc(d.sizeNote));
+      // 損切りと株数は見出しの下の行に出す。書き足しのあるサイズの考えだけ、ここにも出す
+      var o = d.order;
+      if (d.plannedStopPct !== null && !(o && o.stopPct !== null)) chips += chip('損切り', d.plannedStopPct + '%下');
+      if (d.sizeNote && !(o && o.noteIsTemplate)) chips += chip('サイズ', esc(d.sizeNote));
       return '<div class="dcard' + older + (d.superseded ? ' superseded collapsed' : '') + '" data-id="' + d.decisionId + '">' +
         '<div class="dhead"' + (d.superseded ? ' role="button" tabindex="0" aria-expanded="false" title="押すと中身が出ます"' : '') + '>' +
         (d.superseded ? '<span class="fold">▶</span>' : '') +
@@ -632,7 +741,7 @@
         (d.supersedesId ? '<span class="flag">#' + d.supersedesId + ' の訂正</span>' : '') +
         (d.superseded ? '<span class="flag">訂正済み</span>' : '') +
         (d.lateEntry ? '<span class="flag late" title="判断した日より2日以上あとに書いた記録">後から記録</span>' : '') +
-        '</div>' +
+        '</div>' + orderHtml(o) +
         '<div class="dgrid"><div class="dmain">' +
         '<div class="dbody">' + esc(d.reasonText) + '</div>' +
         (d.invalidation ? '<div class="dsec"><div class="dsec-k">次の行動への条件</div><div class="dsec-v">' + esc(d.invalidation) + '</div></div>' : '') +
@@ -1349,7 +1458,12 @@
       var f = $('decisionForm');
       f.elements.code.value = short(el.dataset.decide);
       f.elements.code.dispatchEvent(new Event('blur'));
-      f.scrollIntoView({ behavior: 'smooth' });
+      buyListsReady.then(function () { f.scrollIntoView({ behavior: 'smooth' }); });
+      return;
+    }
+    if ((el = t.closest('[data-goto-card]'))) {
+      var gc = el.dataset.gotoCard.split(':');
+      gotoCard(Number(gc[0]), gc[1]);
       return;
     }
     if ((el = t.closest('[data-goto-decisions]'))) {
@@ -1359,7 +1473,7 @@
       var wasD = loaded.decisions;
       showTab('decisions');
       if (wasD) loadDecisions();
-      $('decisionList').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      buyListsReady.then(function () { $('decisionList').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
       return;
     }
     if ((el = t.closest('[data-goto-notes]'))) {
@@ -1486,6 +1600,11 @@
     fillSelect($('decisionAction'), meta.actions, LABELS.action, false);
     $('decisionAction').insertAdjacentHTML('afterbegin', '<option value="" selected>最新の行動で絞る(すべて)</option>');
     refreshCodeOptions();
+    $('buyListSel').onchange = renderBuyList;
+    // 損失回避チェックからの判断は別タブで書くので、このタブに戻ったときに一覧を取り直す
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden && loaded.decisions) loadBuyLists();
+    });
     $('decisionAction').onchange = onDecisionActionChange;
     $('decisionFilter').onchange = onDecisionFilterChange;
     $('noteCode').onchange = loadNotes;

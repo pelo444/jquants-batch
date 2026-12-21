@@ -22,7 +22,12 @@ const { sendPage } = require('./basePath');
 
 const jq = require('./journalQuery');
 const { parseRakutenCsv } = require('./journalCsv');
-const { computePositions, summarizeRealized, valuePosition, realizedByTrade, pnlByCode } = require('./journalPositions');
+const {
+  computePositions, summarizeRealized, valuePosition, realizedByTrade, pnlByCode, EXIT_RULE, bizDaysElapsed, exitRuleHits,
+} = require('./journalPositions');
+// 今日(日本時間)。保有タブの経過営業日を今日まで数える
+const todayJst = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const { ordersById, buildBuyLists } = require('./journalOrders');
 const { syncJournalTags } = require('./journalTags');
 const capital = require('../capital');
 
@@ -332,7 +337,10 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       const vols = await jq.fetchVolatility(c, heldCodes);
       const cap = await capital.fetchCapital(c).catch(() => null);
       const counts = await jq.fetchRecordCounts(c);
-      return { positions, realized, warnings, quotes, vols, counts, capital: cap, tradeCount: trades.length };
+      // 経過営業日: いちばん古い保有開始日の翌日から今日までの営業日
+      const firstDates = positions.map((p) => p.firstDate).sort();
+      const bizDays = firstDates.length ? await jq.fetchBizDays(c, firstDates[0], todayJst()) : [];
+      return { positions, realized, warnings, quotes, vols, counts, bizDays, capital: cap, tradeCount: trades.length };
     });
 
     let totalValue = 0;
@@ -347,6 +355,8 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       }
       const v = out.vols.get(p.code);
       const vol13w = v ? v.vol13w : null;
+      // 保有開始日の翌営業日から今日までの営業日数と、売買の線(利確・損切り・期限)に届いたか
+      const bizDays = bizDaysElapsed(p.firstDate, out.bizDays);
       return {
         ...p, name: p.name || (q && q.name) || null, close, closeDate: q ? q.date : null, value, pnl,
         records: out.counts.get(p.code) || { decisions: 0, notes: 0 },
@@ -355,12 +365,15 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
         vol13w,
         // 損益率が1週間の普段の値動きの何倍か(損益率 ÷ ボラティリティ)
         pnlInVol: pnlPct !== null && vol13w ? pnlPct / vol13w : null,
+        bizDays,
+        exitHits: exitRuleHits({ pnlPct, bizDays }),
       };
     });
     res.json({
       tradeCount: out.tradeCount,
       positions,
       totals: { cashStockValue: totalValue, cashStockCost: totalCost },
+      exitRule: EXIT_RULE,
       realizedByYear: summarizeRealized(out.realized),
       realized: out.realized.slice(-300).reverse(),
       warnings: out.warnings,
@@ -375,6 +388,9 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
     const latestAction = vEnum(req.query.latestAction, jq.ACTIONS, '最新の行動', { required: false });
     const out = await db.withConnection(async (c) => {
       const rows = await jq.fetchDecisions(c, { limit, code, latestAction });
+      // 株数・買値・損切り価格(カードの見出しの下に出す)
+      const orders = ordersById(await jq.fetchOrderSources(c));
+      rows.forEach((d) => { d.order = orders.get(d.decisionId) || null; });
       // 一覧に出る銘柄の、いまの含み損益と売った約定ごとの損益(保有タブと同じ計算)
       const book = await loadBook(c, { code });
       const quotes = await jq.fetchQuotes(c, Array.from(new Set(book.positions.map((p) => p.code))));
@@ -384,6 +400,15 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       return { rows, pnl };
     });
     res.json({ count: out.rows.length, rows: out.rows, pnl: out.pnl });
+  }));
+
+  // 購入検討リストごとの判断(証券会社で注文するときに見る一覧)
+  router.get('/api/journal/buy-lists', wrap(async (req, res) => {
+    const lists = await db.withConnection(async (c) => {
+      const decisions = await jq.fetchOrderSources(c);
+      return buildBuyLists({ ...(await jq.fetchCandidateLists(c)), decisions });
+    });
+    res.json({ lists });
   }));
 
   router.post('/api/journal/decisions', wrap(async (req, res) => {

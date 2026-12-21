@@ -293,6 +293,22 @@ async function fetchVolatility(conn, codes) {
   return out;
 }
 
+/**
+ * fromDate より後、toDate 以前の営業日(東証の立会がある日、半日立会を含む)を昇順で返す。
+ * 保有タブの「n日経過」(営業日)に使う。
+ * @returns {string[]} 'YYYY-MM-DD'
+ */
+async function fetchBizDays(conn, fromDate, toDate) {
+  const r = await conn.execute(
+    `SELECT TO_CHAR(calendar_date, 'YYYY-MM-DD') AS d FROM trading_calendar
+      WHERE calendar_date > TO_DATE(:f, 'YYYY-MM-DD') AND calendar_date <= TO_DATE(:t, 'YYYY-MM-DD')
+        AND hol_div IN ('1', '2')
+      ORDER BY calendar_date`,
+    { f: fromDate, t: toDate }, OBJ
+  );
+  return r.rows.map((x) => x.D);
+}
+
 /** 銘柄コードの確認(画面の入力補助) */
 async function lookupCode(conn, code) {
   const r = await conn.execute(
@@ -411,6 +427,40 @@ async function fetchDecisions(conn, { limit = 200, code = null, latestAction = n
     },
     reviews: reviews.get(x.DECISION_ID) || [],
   }));
+}
+
+/**
+ * 株数・買値と、購入検討リストごとの一覧の材料(組み立ては journalOrders.js)。
+ * 判断は全件。listId・snapBuy・snapShares は、損失回避チェックから記録した判断だけにある
+ */
+async function fetchOrderSources(conn) {
+  const d = await conn.execute(
+    `SELECT d.decision_id, TO_CHAR(d.decision_date,'YYYY-MM-DD') AS decision_date, d.code, m.co_name, d.action,
+            d.reason_text, d.invalidation, d.planned_stop_pct, d.size_note, d.supersedes_id, s.list_id,
+            JSON_VALUE(s.payload, '$.check.buy' RETURNING NUMBER) AS snap_buy,
+            JSON_VALUE(s.payload, '$.check.shares' RETURNING NUMBER) AS snap_shares
+     FROM jnl_decision d
+     LEFT JOIN jnl_decision_snapshot s ON s.decision_id = d.decision_id
+     LEFT JOIN equity_master m ON m.code = d.code
+     ORDER BY d.decision_id`, {}, OBJ);
+  return d.rows.map((x) => ({
+    decisionId: x.DECISION_ID, decisionDate: x.DECISION_DATE, code: x.CODE, name: x.CO_NAME, action: x.ACTION,
+    reasonText: x.REASON_TEXT, invalidation: x.INVALIDATION, plannedStopPct: x.PLANNED_STOP_PCT,
+    sizeNote: x.SIZE_NOTE, supersedesId: x.SUPERSEDES_ID,
+    listId: x.LIST_ID, snapBuy: x.SNAP_BUY, snapShares: x.SNAP_SHARES,
+  }));
+}
+
+/** 購入検討リストと、入れた・外した日付つきの中身 */
+async function fetchCandidateLists(conn) {
+  const l = await conn.execute(`SELECT list_id, list_name, closed_at FROM jnl_candidate_list`, {}, OBJ);
+  const c = await conn.execute(
+    `SELECT list_id, code, TO_CHAR(added_at,'YYYY-MM-DD') AS added_date, TO_CHAR(removed_at,'YYYY-MM-DD') AS removed_date
+     FROM jnl_candidate ORDER BY added_at, cand_id`, {}, OBJ);
+  return {
+    lists: l.rows.map((x) => ({ listId: x.LIST_ID, name: x.LIST_NAME, closed: !!x.CLOSED_AT })),
+    members: c.rows.map((x) => ({ listId: x.LIST_ID, code: x.CODE, addedDate: x.ADDED_DATE, removedDate: x.REMOVED_DATE })),
+  };
 }
 
 async function decisionExists(conn, id) {
@@ -709,8 +759,8 @@ async function noteExists(conn, id) {
 
 module.exports = {
   ACTIONS, REASONS, SOURCES, VERDICTS, ASSIGNEES, Q_STATUSES,
-  importTrades, fetchImportBatches, fetchTrades, fetchSplits, fetchQuotes, fetchVolatility, lookupCode, fetchRecordCounts, fetchCodeOptions,
-  insertDecision, insertReview, fetchDecisions, decisionExists, fetchDecisionSnapshot,
+  importTrades, fetchImportBatches, fetchTrades, fetchSplits, fetchQuotes, fetchVolatility, fetchBizDays, lookupCode, fetchRecordCounts, fetchCodeOptions,
+  insertDecision, insertReview, fetchDecisions, decisionExists, fetchDecisionSnapshot, fetchOrderSources, fetchCandidateLists,
   insertNote, updateNote, deleteNote, deleteImage, fetchNotes, fetchImage, updateTranscription, exportUntranscribed,
   upsertSnapshot, deleteSnapshot, fetchSnapshots,
   fetchQuestions, fetchQuestionLinks, insertQuestion, updateQuestion, questionExists, noteExists,

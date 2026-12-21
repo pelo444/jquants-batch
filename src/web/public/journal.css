@@ -238,6 +238,24 @@ tr.active-row { background: var(--sel-wash); font-weight: 600; }
 
 /* 保有の表。銘柄名の下の保有開始、終値の下の日付 */
 #posTable .sub { font-size: 11px; color: var(--muted); font-weight: 400; }
+/* 売買の線(利確+15%・損切り−8%・期限60営業日)に届いた行。色は 損切り > 利確 > 期限 の順で1つ */
+#posTable tr.exit-sl td { background: var(--critical-wash); }
+#posTable tr.exit-tp td { background: var(--good-wash); }
+#posTable tr.exit-exp td { background: var(--warning-wash); }
+#posTable tr.exit-sl td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+#posTable tr.exit-tp td:first-child { box-shadow: inset 3px 0 0 var(--good); }
+#posTable tr.exit-exp td:first-child { box-shadow: inset 3px 0 0 var(--warning); }
+.exit-badge { display: inline-block; font-size: 10px; font-weight: 600; border: 1px solid; border-radius: 3px; padding: 0 4px; margin: 2px 4px 0 0; }
+.exit-badge.SL { color: var(--critical); border-color: var(--critical); }
+.exit-badge.TP { color: var(--good); border-color: var(--good); }
+.exit-badge.EXP { color: var(--warning-ink); border-color: var(--warning); }
+#posSummary .exit-note { color: var(--text-secondary); }
+@media (max-width: 700px) {
+  #posTable tr.exit-sl { background: var(--critical-wash); }
+  #posTable tr.exit-tp { background: var(--good-wash); }
+  #posTable tr.exit-exp { background: var(--warning-wash); }
+  #posTable tr[class^="exit-"] td { background: none; box-shadow: none; }
+}
 /* 合計行(含み損益の合計とトータルの損益率) */
 #posTable tfoot td { font-weight: 600; border-top: 2px solid var(--border); }
 /* 狭い幅では1銘柄をカードの形にする(横スクロールにしない)。項目名は data-label から出す */
@@ -288,3 +306,25 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
 @media (max-width: 760px) {
   .dcard.older { margin-left: 12px; max-width: none; }
 }
+
+/* 購入検討リストごとの判断(注文のときに見る表)。注文で打ち込む株数・買値は背景色で示す */
+#buyListTable td { vertical-align: top; }
+#buyListTable td.key, .dorder .key { background: var(--sel-wash); }
+#buyListTable td.why { min-width: 260px; white-space: pre-wrap; }
+#buyListTable .cond { color: var(--text-secondary); margin-top: 2px; }
+#buyListTable tr.pass td { color: var(--muted); }
+#buyListTable tfoot td { border-top: 2px solid var(--border); font-variant-numeric: tabular-nums; }
+/* 判断のカード: 見出しの下の株数・買値・損切り価格 */
+.dorder { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dorder .key { padding: 0 6px; border-radius: 3px; }
+.dcard.collapsed .dorder { display: none; }
+@media (max-width: 700px) {
+  #buyListTable thead { display: none; }
+  #buyListTable, #buyListTable tbody { display: block; }
+  #buyListTable tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  #buyListTable tbody td { border: 0; padding: 0; white-space: normal; text-align: left; }
+  #buyListTable td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); }
+  #buyListTable td.why { grid-column: 1 / -1; min-width: 0; white-space: pre-wrap; }
+}
+/* 画面送りで、上部バーの下に隠れないようにする */
+#decisionForm, #decisionList { scroll-margin-top: 60px; }
