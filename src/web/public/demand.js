@@ -328,7 +328,8 @@
       var th = ev.target.closest ? ev.target.closest('th.sortable') : null;
       if (th) {
         var k = th.getAttribute('data-key');
-        if (sortKey === k) sortAsc = !sortAsc; else { sortKey = k; sortAsc = false; }
+        var hit = cols.filter(function (c) { return c.key === k; })[0];
+        if (sortKey === k) sortAsc = !sortAsc; else { sortKey = k; sortAsc = !!(hit && hit.ascFirst); }
         paint();
         return;
       }
@@ -469,6 +470,7 @@
     $('paneSignal').hidden = name !== 'signal';
     $('paneWatchlist').hidden = name !== 'watchlist';
     $('paneLvsRank').hidden = name !== 'lvsrank';
+    $('paneScreen').hidden = name !== 'screen';
     if (LOADERS[name]) LOADERS[name]();
     try { history.replaceState(null, '', '#' + name); } catch (e) { /* 無視 */ }
   }
@@ -1479,11 +1481,122 @@
     }).catch(function (e) { fail($('lvsRankCount'), e); });
   }
 
+  //================================================================ ふるい(2026-12-22)
+  // 判定は日次バッチが済ませている(SCREEN_DAILY)。ここでは、チェックしたふるいの全部に当てはまる銘柄を残すだけ。
+  // KEEP のふるいは当てはまる銘柄を残し、DROP のふるいは当てはまる銘柄を外す。
+  var screenState = { picked: null, cols: null, rows: [] };
+
+  function screenValText(s, x) {
+    if (!x || x.v === null || x.v === undefined) return '';
+    var c = s.col;
+    if (c.map) return c.map[x.v] || String(x.v);
+    return (c.signed && x.v > 0 ? '+' : '') + fmt(x.v, c.digits) + c.unit;
+  }
+
+  function screenCols(screens) {
+    var g = '銘柄';
+    var cols = codeCols(g).concat([
+      { key: 'sector33Name', label: '業種', grp: g },
+      { key: 'marketName', label: '市場', grp: g },
+      { key: 'close', label: '終値', grp: g, num: true, html: function (r) { return numCell(r.close, r.close % 1 ? 1 : 0, 'price'); } },
+      {
+        key: 'marketCapOku', label: '時価総額(億円)', grp: g, num: true,
+        title: '最新の終値 × 株式数(最新の決算短信の期末発行済株式数 − 期末自己株式数)',
+        html: function (r) { return numCell(r.marketCapOku, 0, 'fin'); },
+      },
+      {
+        key: 'turnoverOku', label: '売買代金(億円/日)', grp: g, num: true, title: '直近20営業日の平均',
+        html: function (r) { return numCell(r.turnoverOku, 2, 'price'); },
+      },
+    ]);
+    screens.forEach(function (s) {
+      if (!s.calcDate) return;
+      var val = function (r) { return r.vals[s.id]; };
+      cols.push({
+        key: s.id, label: s.col.label, grp: s.col.group, num: true, ascFirst: !!s.col.asc, title: s.valLabel,
+        html: function (r) {
+          var x = val(r), t = screenValText(s, x);
+          if (!t) return na((x && x.t) || 'この銘柄の値はありません');
+          return x.p ? '<span class="screen-hit" title="' + esc(s.name) + 'に当てはまる">' + esc(t) + '</span>' : esc(t);
+        },
+        // CSV は単位を付けず数のまま出す(表計算で並べ替えられるように)。ランクは文字
+        csv: function (r) { var x = val(r); return s.col.map ? screenValText(s, x) : (x ? x.v : null); },
+        sortVal: function (r) { var x = val(r); return x ? x.v : null; },
+      });
+      cols.push({
+        key: s.id + ':p', label: '判定', grp: s.col.group,
+        html: function (r) {
+          var x = val(r);
+          return x && x.p ? '当てはまる' + (x.s ? '(' + esc(x.s) + 'から)' : '') : '当てはまらない';
+        },
+        csv: function (r) { var x = val(r); return x && x.p ? '当てはまる' : '当てはまらない'; },
+      });
+      cols.push({
+        key: s.id + ':t', label: '中身', grp: s.col.group,
+        html: function (r) { var x = val(r); return x && x.t ? esc(x.t) : na('この銘柄の値はありません'); },
+        csv: function (r) { var x = val(r); return x ? x.t : ''; },
+      });
+    });
+    return cols;
+  }
+
+  function screenPass(r, picked) {
+    return picked.every(function (s) {
+      var hit = !!(r.vals[s.id] && r.vals[s.id].p);
+      return s.kind === 'DROP' ? !hit : hit;
+    });
+  }
+
+  function renderScreen(d) {
+    if (!screenState.picked) {
+      screenState.picked = {};
+      d.defaults.forEach(function (id) { screenState.picked[id] = true; });
+    }
+    var usable = d.screens.filter(function (s) { return s.calcDate; });
+    var picked = usable.filter(function (s) { return screenState.picked[s.id]; });
+    var latest = usable.map(function (s) { return s.calcDate; }).sort().pop();
+
+    $('screenMeta').textContent = latest ? '判定日 ' + latest : '';
+    $('screenPicks').innerHTML = d.screens.map(function (s) {
+      var on = !!(s.calcDate && screenState.picked[s.id]);
+      var note = !s.calcDate ? '判定なし'
+        : Number(s.count).toLocaleString('ja-JP') + (s.calcDate !== latest ? '・判定日 ' + s.calcDate : '');
+      return '<label class="screen-pick' + (on ? ' on' : '') + (s.calcDate ? '' : ' off') + '" title="' + esc(s.description) + '">' +
+        '<input type="checkbox" data-screen="' + esc(s.id) + '"' + (on ? ' checked' : '') + (s.calcDate ? '' : ' disabled') + '>' +
+        esc(s.name) + (s.kind === 'DROP' ? 'を外す' : '') + '(' + esc(note) + ')</label>';
+    }).join('');
+
+    // 残す側(KEEP)を1つも選んでいないときは、全銘柄が残ってしまうので表を出さない
+    var ready = picked.some(function (s) { return s.kind === 'KEEP'; });
+    var rows = ready ? d.rows.filter(function (r) { return screenPass(r, picked); }) : [];
+    var cols = screenCols(d.screens);
+    screenState.cols = cols;
+    screenState.rows = rows;
+    $('screenCount').textContent = ready ? rows.length.toLocaleString('ja-JP') + '銘柄' : 'ふるいを選んでください';
+
+    var th = $('screenTable').querySelector('th[aria-sort]');
+    renderTable($('screenTable'), cols, rows, {
+      sortKey: th ? th.getAttribute('data-key') : null,
+      sortAsc: th ? th.getAttribute('aria-sort') === 'ascending' : false,
+      mainKeys: cols.map(function (c) { return c.key; }).filter(function (k) { return k !== 'marketName' && !/:[pt]$/.test(k); }),
+    });
+  }
+
+  function loadScreen(force) {
+    if (cache.screen && !force) { renderScreen(cache.screen); return; }
+    $('screenCount').textContent = '読み込み中…';
+    api(BASE_PATH + '/api/demand/screens').then(function (d) {
+      cache.screen = d;
+      renderScreen(d);
+    }).catch(function (e) { fail($('screenCount'), e); });
+  }
+
   function init() {
     // 2026-12-17 「小型株大量保有」タブは中身を検討中で表示を止めているので、旧・第三階層の
     //   クエリを流さない。第二階層はタブごと画面から外した。関数は残してある
     //   (戻すときは LOADERS.signal = loadSignals; LOADERS.watchlist = loadWatchlist;)
     LOADERS.lvsrank = loadLvsRank;
+    LOADERS.screen = loadScreen;
 
     $('tabs').addEventListener('click', function (ev) {
       var t = ev.target.closest ? ev.target.closest('.tab') : null;
@@ -1527,6 +1640,17 @@
     $('lvsRankCsvBtn').addEventListener('click', function () {
       if (lvsRankState.cols) downloadCsv('demand_lvs_rank', lvsRankState.cols, lvsRankState.rows);
     });
+    $('screenPicks').addEventListener('change', function (ev) {
+      var id = ev.target && ev.target.getAttribute('data-screen');
+      if (!id || !cache.screen) return;
+      screenState.picked[id] = ev.target.checked;
+      renderScreen(cache.screen);
+      var box = $('screenPicks').querySelector('[data-screen="' + id + '"]');
+      if (box) box.focus();
+    });
+    $('screenCsvBtn').addEventListener('click', function () {
+      if (screenState.cols) downloadCsv('demand_screen', screenState.cols, screenState.rows);
+    });
     $('sheetCsvBtn').addEventListener('click', function () {
       if (sheetState.cols) downloadCsv('demand_watchlist', sheetState.cols, sheetState.rows);
     });
@@ -1548,12 +1672,13 @@
       renderDataMeta();
       renderCalib();
       var hash = (location.hash || '').replace('#', '');
-      showTab(['signal', 'lvsrank'].indexOf(hash) >= 0 ? hash : 'lvsrank');
+      showTab(['signal', 'lvsrank', 'screen'].indexOf(hash) >= 0 ? hash : 'lvsrank');
     }).catch(function (e) {
       fail($('dataMeta'), e);
-      // 大量保有タブはしきい値を使わないので、しきい値が取れなくても表示する
+      // 大量保有タブ・ふるいタブはしきい値を使わないので、しきい値が取れなくても表示する
       var h = (location.hash || '').replace('#', '');
       if (h === '' || h === 'lvsrank') showTab('lvsrank');
+      if (h === 'screen') showTab('screen');
       // しきい値が取れないと「疑う列」の判定ができない。点灯だけ出すより黙って止める
       $('signalCount').innerHTML =
         '<span class="status error">しきい値を取得できなかったため表示していません。' +

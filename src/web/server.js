@@ -50,6 +50,7 @@ db.setCallTimeout(Number(process.env.JQB_WEB_DB_CALL_TIMEOUT_MS || 120000));
 const chartQuery = require('../chartQuery');
 const webQuery = require('./webQuery');
 const demandQuery = require('./demandQuery');
+const screenQuery = require('./screenQuery');
 const marketQuery = require('./marketQuery');
 const eventsQuery = require('./eventsQuery');
 const referenceQuery = require('./referenceQuery');
@@ -892,6 +893,18 @@ app.get('/api/demand/lvs-rank', async (req, res, next) => {
       count: rows.length,
       rows,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+//---------------------------------------------------------- ふるいタブ(2026-12-22)
+// 日次バッチが SCREEN_DAILY に入れたふるいの判定。掛け合わせは画面側で行う。
+app.get('/api/demand/screens', async (req, res, next) => {
+  try {
+    res.json(await withCache('demand:screens', CACHE_TTL_MS, () =>
+      db.withConnection((conn) => screenQuery.fetchScreenTab(conn))
+    ));
   } catch (err) {
     next(err);
   }

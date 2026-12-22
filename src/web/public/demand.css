@@ -212,3 +212,16 @@ td.lvs-rank span { display: inline-block; min-width: 1.6em; padding: 0 4px; bord
 .ev-new { background: rgba(194,166,73,0.45); }
 .ev-inc { background: rgba(74,107,58,0.30); }
 .ev-dec { background: rgba(163,67,47,0.30); }
+
+/* ふるいタブ(2026-12-22)。選んだふるいと、当てはまる値は背景色で示す。文字の太さ・大きさは変えない */
+.screen-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.screen-pick {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 6px; font-size: 12px;
+}
+.screen-pick.on { background: var(--sel-wash); }
+.screen-pick.off { color: var(--muted); cursor: default; }
+.screen-hit { display: inline-block; padding: 0 4px; border-radius: 3px; background: var(--sel-wash); }
+#screenTable .ditem { justify-content: flex-start; }
+#screenTable .ditem .dv { text-align: left; }
+#screenTable .ditem .dk { flex: none; }

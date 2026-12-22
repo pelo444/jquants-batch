@@ -38,6 +38,7 @@
 | ファイル | 役割 |
 |---|---|
 | `src/web/demandQuery.js` | 3階層のSQLとしきい値（`PARAMS`）。**しきい値の唯一の定義場所** |
+| `src/web/screenQuery.js` | ふるいタブのクエリ（7章） |
 | `src/web/server.js` | `/demand` と `/api/demand/*` のルーティング・キャッシュ・入力検証 |
 | `src/web/public/demand.html` | 画面の骨格。但し書き（lede）はここに書いてある |
 | `src/web/public/demand.js` | 列定義と描画。`NA_NOTE` と `doubtChips()` がこの画面の心臓部 |
@@ -60,6 +61,7 @@
 | GET | `/api/demand/pseudo-float` | 疑似浮動株比率（近似） |
 | GET | `/api/demand/signals` | 第三階層。ウォッチ銘柄 |
 | GET | `/api/demand/signals/all` | 第三階層。全銘柄（**重い**。画面のボタンからのみ） |
+| GET | `/api/demand/screens` | ふるいタブ。ふるいの一覧と、どれか1つ以上に当てはまる銘柄の判定 |
 | GET | `/api/demand/supplementary` | 補助シグナル（days to cover 等） |
 
 列名は Oracle の大文字スネークを lowerCamelCase に機械変換して返す
@@ -142,3 +144,24 @@
   減少＝赤（`--critical-wash`）、変わらずは色なし。
 - タブの並びは 大量保有 → シグナル → ウォッチリスト。URL に `#signal` などが無いときは大量保有タブを開く（2026-12-06）。
   大量保有タブはしきい値を使わないので、`/api/demand/meta` が失敗しても表示する。
+
+---
+
+## 7. ふるいタブ（2026-12-22 追加）
+
+日次バッチ（`src/screenDaily.js`）が `SCREEN_DAILY` に入れたふるいの判定を掛け合わせて、銘柄を絞る。URL は `/demand#screen`。
+
+| 項目 | 中身 |
+|---|---|
+| API | `GET /api/demand/screens`（5分キャッシュ）。`screenQuery.fetchScreenTab()` |
+| 判定日 | ふるいごとに一番新しい判定日。ほかより古いふるいは、チェック欄にその判定日を添える |
+| 掛け合わせ | チェックしたふるいの全部に当てはまる銘柄を残す（画面側で計算）。`kind: 'DROP'` のふるいは、当てはまる銘柄を外す |
+| 最初のチェック | `screenQuery.js` の `DEFAULT_SCREENS`（直近2回連続増収増益・+15%までの上に出来高が少ない） |
+| 列 | コード・銘柄名・業種・終値・時価総額・売買代金と、ふるいごとの値。チェックしていないふるいの値も出す。当てはまる値は背景色を付ける |
+| 行を押す | 市場と、ふるいごとの判定（いつから当てはまるか）・中身の文が開く |
+| CSV | 表に残っている銘柄。判定と中身の列も入る。値は単位なしの数 |
+
+- ふるいを足すときは `src/screens/index.js` に1件足せば、チェック欄と列が増える。列の見出し・桁・単位はそこの `col` で決める。
+- 線（8日分など）は画面では動かせない。値の列を並べ替えて見る。
+- 時価総額・売買代金の出し方は銘柄購入の一覧（`purchaseQuery.js`）と同じ。
+- しきい値（`PARAMS`）を使わないので、`/api/demand/meta` が失敗しても表示する。

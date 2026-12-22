@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>シグナル | 大福帳</title>
 <link rel="stylesheet" href="/style.css?v=20261021a">
-<link rel="stylesheet" href="/demand.css?v=20261206e">
+<link rel="stylesheet" href="/demand.css?v=20261222a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 12L6 7l3 3 5-7' fill='none' stroke='%232a78d6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -46,6 +46,9 @@
   <nav class="tabs" id="tabs">
     <button class="tab" data-tab="lvsrank" aria-selected="true" type="button">
       大量保有<span class="tab-sub">ランク</span>
+    </button>
+    <button class="tab" data-tab="screen" aria-selected="false" type="button">
+      ふるい
     </button>
     <button class="tab" data-tab="signal" aria-selected="false" type="button">
       小型株大量保有
@@ -209,11 +212,26 @@
     </details>
   </section>
 
+  <!-- ==================== ふるい(2026-12-22) ====================
+       日次バッチの判定(SCREEN_DAILY)を掛け合わせて絞る。ふるいの一覧は src/screens/index.js が正本。 -->
+  <section class="pane" id="paneScreen" hidden>
+    <h2>ふるい <span class="h2-note" id="screenMeta"></span></h2>
+    <div class="screen-picks" id="screenPicks" role="group" aria-label="使うふるいを選ぶ"></div>
+    <div class="result-bar">
+      <span class="result-count" id="screenCount"></span>
+      <span class="spacer"></span>
+      <button class="btn" id="screenCsvBtn" type="button">CSV</button>
+    </div>
+    <div class="table-wrap tall">
+      <table id="screenTable"><thead></thead><tbody></tbody></table>
+    </div>
+  </section>
+
   <footer class="calib" id="calib"></footer>
 
 </div>
 <script src="/demandChart.js?v=20261015y"></script>
-<script src="/demand.js?v=20261217a"></script>
+<script src="/demand.js?v=20261222a"></script>
 <script src="/inboxButton.js?v=20261217a" data-source="demand"></script>
 </body>
 </html>
