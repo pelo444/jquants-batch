@@ -12,7 +12,7 @@
 --          安値 = 高値 の日は、その値段が範囲に入っていれば全部を数える
 -- ふだんの出来高: 判定日までの直近20営業日(その銘柄の株価のある日)の出来高の平均
 -- val_num  : 上の出来高 ÷ ふだんの出来高(日分)
--- 当てはまる(Y): val_num が5日分以下。判定日の株価がない・ふだんの出来高が0の銘柄は N
+-- 当てはまる(Y): 上の出来高が8日分以下(2026-12-22 PELO。5日分から変更。残る銘柄が500以内に収まる線)。判定日の株価がない・ふだんの出来高が0の銘柄は N
 -- val_text : 上の出来高とふだんの出来高(株)、6か月の高値(終値)までの距離
 -- since_date: 出さない(screenDaily.js が前の判定日から引き継ぐ)
 WITH eq AS (
@@ -53,7 +53,7 @@ WITH eq AS (
  LEFT JOIN ov ON ov.code = e.code
 )
 SELECT code,
- CASE WHEN d0 = TO_DATE(:d, 'YYYY-MM-DD') AND days_above IS NOT NULL AND days_above <= 5 THEN 'Y' ELSE 'N' END AS passed,
+ CASE WHEN d0 = TO_DATE(:d, 'YYYY-MM-DD') AND days_above IS NOT NULL AND days_above <= 8 THEN 'Y' ELSE 'N' END AS passed,
  ROUND(days_above, 1) AS val_num,
  CASE WHEN c0 IS NULL THEN '6か月の株価なし'
       ELSE '上の出来高 ' || TO_CHAR(ROUND(vol_above), 'FM999,999,999,990') || '株 / 20日平均 '
