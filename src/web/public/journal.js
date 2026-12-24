@@ -1725,7 +1725,7 @@
       } catch (e) { setStatus('transStatus', e.message, true); }
     };
     var tab = (location.hash || '').replace('#', '');
-    showTab(['positions', 'purchase', 'decisions', 'notes', 'questions', 'import', 'account'].indexOf(tab) >= 0 ? tab : 'positions');
+    showTab(['positions', 'purchase', 'decisions', 'notes', 'questions', 'import', 'account'].indexOf(tab) >= 0 ? tab : 'decisions');
     applyFromCheck();
   }
 

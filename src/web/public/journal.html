@@ -23,16 +23,16 @@
     <a class="btn" href="/daily">日々の確認</a>
     <a class="btn" href="/performance">騰落率一覧</a>
     <a class="btn" href="/stockchart">個別チャート</a>
+    <a class="btn" href="/demand">シグナル</a>
     <a class="btn" href="/reference">参考情報</a>
     <a class="btn" href="/groups">銘柄グループ</a>
-    <a class="btn" href="/demand">シグナル</a>
     <a class="btn" href="/journal" aria-current="page">売買記録</a>
   </header>
 
   <nav class="tabs" id="tabs">
-    <button class="tab" data-tab="positions" aria-selected="true" type="button">保有</button>
+    <button class="tab" data-tab="decisions" aria-selected="true" type="button">判断</button>
+    <button class="tab" data-tab="positions" aria-selected="false" type="button">保有</button>
     <button class="tab" data-tab="purchase" aria-selected="false" type="button">銘柄購入</button>
-    <button class="tab" data-tab="decisions" aria-selected="false" type="button">判断</button>
     <button class="tab" data-tab="notes" aria-selected="false" type="button">メモ</button>
     <button class="tab" data-tab="questions" aria-selected="false" type="button">調べたいこと<span class="tab-badge" id="qBadge" hidden></span></button>
     <button class="tab" data-tab="import" aria-selected="false" type="button">約定の取込</button>
@@ -42,7 +42,7 @@
   <div class="flash" id="flash" role="status" hidden></div>
 
   <!-- ==================== 保有 ==================== -->
-  <section class="pane" id="panePositions">
+  <section class="pane" id="panePositions" hidden>
     <div class="summary" id="posSummary"></div>
     <div class="filter-row">
       <button class="btn" id="syncTagsBtn" type="button">騰落率一覧のタグを更新</button>
@@ -126,7 +126,7 @@
   </div>
 
   <!-- ==================== 判断 ==================== -->
-  <section class="pane" id="paneDecisions" hidden>
+  <section class="pane" id="paneDecisions">
 
     <div id="buyListSec" hidden>
       <h2>購入検討リストごとの判断</h2>
@@ -360,6 +360,6 @@
 </div>
 <script src="/purchase.js?v=20261224a"></script>
 <script src="/codeLookup.js?v=20261021a"></script>
-<script src="/journal.js?v=20261224c"></script>
+<script src="/journal.js?v=20261225a"></script>
 </body>
 </html>
