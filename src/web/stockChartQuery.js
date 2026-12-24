@@ -202,7 +202,7 @@ function shapeChartJournal(trades, positions, splits) {
 }
 
 /**
- * 売買記録の約定と保有。売買記録の表が無い(ddl を流していない)ときは null。
+ * 売買記録の約定と保有、この銘柄への書き込み(判断)。売買記録の表が無い(ddl を流していない)ときは null。
  * キャッシュしない(CSV を取り込んだらすぐ反映させるため。1銘柄分なので軽い)。
  * @param {oracledb.Connection} conn
  * @param {string} code 5桁
@@ -212,10 +212,11 @@ async function fetchChartJournal(conn, code) {
   const { computePositions } = require('./journalPositions');
   try {
     const trades = await jq.fetchTrades(conn, { code });
-    if (!trades.length) return { trades: [], holding: [] };
+    const notes = await jq.fetchStockNotes(conn, code);
+    if (!trades.length) return { trades: [], holding: [], notes };
     const splitMap = await jq.fetchSplits(conn, [code], trades[0].tradeDate);
     const { positions } = computePositions(trades, splitMap);
-    return shapeChartJournal(trades, positions, splitMap.get(code) || []);
+    return { ...shapeChartJournal(trades, positions, splitMap.get(code) || []), notes };
   } catch (err) {
     if (err && err.errorNum === 942) return null;
     throw err;

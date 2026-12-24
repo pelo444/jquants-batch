@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const oracledb = require('oracledb');
+const { ownConditions } = require('./journalOrders');
 
 const OBJ = { outFormat: oracledb.OUT_FORMAT_OBJECT };
 
@@ -178,7 +179,7 @@ async function fetchRecordCounts(conn) {
 
 /**
  * 「銘柄で絞る」のプルダウンの選択肢。判断かメモのある銘柄を、コード順に返す。
- * action は、その銘柄の最新の判断の行動(訂正された元の行は除く。同じ日なら後から書いたもの)。判断が無ければ null。
+ * action は、その銘柄の最新の行動(行動を選んだ判断のうち一番新しいもの。訂正された元の行は除く。同じ日なら後から書いたもの)。無ければ null。
  * @returns {Promise<{code:string, name:string|null, action:string|null, decisions:number, notes:number}[]>}
  */
 async function fetchCodeOptions(conn) {
@@ -189,7 +190,7 @@ async function fetchCodeOptions(conn) {
   };
   const d = await conn.execute(
     `SELECT d.code, COUNT(*) AS n,
-            MAX(d.action) KEEP (DENSE_RANK LAST ORDER BY d.decision_date, d.decision_id) AS action
+            MAX(d.action) KEEP (DENSE_RANK LAST ORDER BY NVL2(d.action, 1, 0), d.decision_date, d.decision_id) AS action
      FROM jnl_decision d
      WHERE NOT EXISTS (SELECT 1 FROM jnl_decision s WHERE s.supersedes_id = d.decision_id)
      GROUP BY d.code`, {}, OBJ
@@ -343,6 +344,45 @@ async function insertDecision(conn, d) {
   return r.outBinds.id[0];
 }
 
+/** 判断の中で直せる列(書いた当日だけ。日付の確認は DB のトリガー、ddl/49) */
+const DECISION_COLS = {
+  decisionDate: "decision_date = TO_DATE(:decisionDate,'YYYY-MM-DD')", code: 'code = :code', action: 'action = :action',
+  reasonCat: 'reason_cat = :reasonCat', reasonText: 'reason_text = :reasonText', ideaSource: 'idea_source = :ideaSource',
+  expectRetPct: 'expect_ret_pct = :expectRetPct', horizonWeeks: 'horizon_weeks = :horizonWeeks',
+  invalidation: 'invalidation = :invalidation', confidence: 'confidence = :confidence',
+  plannedStopPct: 'planned_stop_pct = :plannedStopPct', sizeNote: 'size_note = :sizeNote', emotion: 'emotion = :emotion',
+};
+
+/** 書いた当日の判断を直す。fields にある項目だけを書き換える。行が無ければ false */
+async function updateDecision(conn, decisionId, fields) {
+  const keys = Object.keys(fields).filter((k) => DECISION_COLS[k]);
+  if (!keys.length) return decisionExists(conn, decisionId);
+  const binds = { id: decisionId };
+  keys.forEach((k) => { binds[k] = fields[k]; });
+  const r = await conn.execute(
+    `UPDATE jnl_decision SET ${keys.map((k) => DECISION_COLS[k]).join(', ')} WHERE decision_id = :id`, binds);
+  await conn.commit();
+  return r.rowsAffected > 0;
+}
+
+/** 日本時間の今日に書いた行か(CREATED_AT は UTC) */
+const CREATED_TODAY = (a) => `CASE WHEN TRUNC(CAST(${a}.created_at AS DATE) + 9/24) =
+                 TRUNC(CAST(SYS_EXTRACT_UTC(SYSTIMESTAMP) AS DATE) + 9/24) THEN 'Y' END`;
+
+/** 1つの銘柄への書き込み(個別チャートの右の欄に出す)。新しい順。訂正された元の行は出さない */
+async function fetchStockNotes(conn, code) {
+  const r = await conn.execute(
+    `SELECT d.decision_id, TO_CHAR(d.decision_date,'YYYY-MM-DD') AS decision_date, d.action, d.reason_text, d.invalidation,
+            ${CREATED_TODAY('d')} AS can_edit
+     FROM jnl_decision d
+     WHERE d.code = :code AND NOT EXISTS (SELECT 1 FROM jnl_decision s WHERE s.supersedes_id = d.decision_id)
+     ORDER BY d.decision_date DESC, d.decision_id DESC`, { code }, OBJ);
+  return r.rows.map((x) => ({
+    id: x.DECISION_ID, d: x.DECISION_DATE, action: x.ACTION, text: x.REASON_TEXT, conditions: ownConditions(x.INVALIDATION),
+    canEdit: x.CAN_EDIT === 'Y',
+  }));
+}
+
 async function insertReview(conn, v) {
   const r = await conn.execute(
     `INSERT INTO jnl_review (decision_id, review_date, outcome_note, reason_verdict, lesson)
@@ -365,7 +405,7 @@ async function fetchDecisionSnapshot(conn, decisionId) {
 /**
  * 判断の一覧(評価ビューの値と振り返りを付ける)。
  * latestAction を渡すと、その行動が最新になっている銘柄の判断だけを返す(例: 新規買いのまま次の判断を書いていない銘柄)。
- * 最新かどうかは、訂正された元の行を除いて、判断した日・判断IDの順で見る(fetchCodeOptions と同じ)。
+ * 最新かどうかは、訂正された元の行と行動の無い書き込みを除いて、判断した日・判断IDの順で見る(fetchCodeOptions と同じ)。
  * 返す順は 銘柄(昇順) → 判断ID(降順)。件数の上限は、判断した日の新しいものから数える
  */
 async function fetchDecisions(conn, { limit = 200, code = null, latestAction = null } = {}) {
@@ -376,13 +416,14 @@ async function fetchDecisions(conn, { limit = 200, code = null, latestAction = n
             e.late_entry, e.is_superseded, TO_CHAR(e.base_date,'YYYY-MM-DD') AS base_date, e.base_close,
             e.vol_20d_pct, e.ret_20d_pre_pct, e.dd_250d_pct, e.turnover_20d_oku,
             e.ret_20d_pct, e.topix_20d_pct, e.exr_20d_pct, e.ret_60d_pct, e.topix_60d_pct, e.exr_60d_pct,
-            CASE WHEN EXISTS (SELECT 1 FROM jnl_decision_snapshot s WHERE s.decision_id = d.decision_id) THEN 'Y' END AS has_snap
+            CASE WHEN EXISTS (SELECT 1 FROM jnl_decision_snapshot s WHERE s.decision_id = d.decision_id) THEN 'Y' END AS has_snap,
+            ${CREATED_TODAY('d')} AS can_edit
      FROM (SELECT * FROM jnl_decision
            WHERE (:code IS NULL OR code = :code)
              AND (:latestAction IS NULL OR code IN (
                    SELECT x.code FROM (
                      SELECT d2.code,
-                            MAX(d2.action) KEEP (DENSE_RANK LAST ORDER BY d2.decision_date, d2.decision_id) AS action
+                            MAX(d2.action) KEEP (DENSE_RANK LAST ORDER BY NVL2(d2.action, 1, 0), d2.decision_date, d2.decision_id) AS action
                      FROM jnl_decision d2
                      WHERE NOT EXISTS (SELECT 1 FROM jnl_decision s2 WHERE s2.supersedes_id = d2.decision_id)
                      GROUP BY d2.code) x
@@ -419,6 +460,8 @@ async function fetchDecisions(conn, { limit = 200, code = null, latestAction = n
     supersedesId: x.SUPERSEDES_ID, createdAt: ts(x.CREATED_AT),
     lateEntry: x.LATE_ENTRY === 'Y', superseded: x.IS_SUPERSEDED === 'Y',
     hasSnapshot: x.HAS_SNAP === 'Y',
+    canEdit: x.CAN_EDIT === 'Y',
+    conditions: ownConditions(x.INVALIDATION),   // 自動で入った文と、見出しだけの行を除いたもの
     eval: {
       baseDate: x.BASE_DATE, baseClose: x.BASE_CLOSE, vol20: x.VOL_20D_PCT, ret20Pre: x.RET_20D_PRE_PCT,
       dd250: x.DD_250D_PCT, turnover20: x.TURNOVER_20D_OKU,
@@ -471,6 +514,12 @@ async function fetchCandidateLists(conn) {
     lists: l.rows.map((x) => ({ listId: x.LIST_ID, name: x.LIST_NAME, closed: !!x.CLOSED_AT })),
     members: c.rows.map((x) => ({ listId: x.LIST_ID, code: x.CODE, addedDate: x.ADDED_DATE, removedDate: x.REMOVED_DATE })),
   };
+}
+
+async function fetchDecisionKey(conn, id) {
+  const r = await conn.execute(
+    `SELECT code, action, TO_CHAR(decision_date,'YYYY-MM-DD') AS decision_date FROM jnl_decision WHERE decision_id = :id`, { id }, OBJ);
+  return r.rows.length ? { code: r.rows[0].CODE, action: r.rows[0].ACTION, decisionDate: r.rows[0].DECISION_DATE } : null;
 }
 
 async function decisionExists(conn, id) {
@@ -770,7 +819,7 @@ async function noteExists(conn, id) {
 module.exports = {
   ACTIONS, REASONS, SOURCES, VERDICTS, ASSIGNEES, Q_STATUSES,
   importTrades, fetchImportBatches, fetchTrades, fetchSplits, fetchQuotes, fetchVolatility, fetchBizDays, lookupCode, fetchRecordCounts, fetchCodeOptions,
-  insertDecision, insertReview, fetchDecisions, decisionExists, fetchDecisionSnapshot, fetchOrderSources, fetchBuys, fetchCandidateLists,
+  insertDecision, updateDecision, fetchDecisionKey, fetchStockNotes, insertReview, fetchDecisions, decisionExists, fetchDecisionSnapshot, fetchOrderSources, fetchBuys, fetchCandidateLists,
   insertNote, updateNote, deleteNote, deleteImage, fetchNotes, fetchImage, updateTranscription, exportUntranscribed,
   upsertSnapshot, deleteSnapshot, fetchSnapshots,
   fetchQuestions, fetchQuestionLinks, insertQuestion, updateQuestion, questionExists, noteExists,

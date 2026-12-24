@@ -4,8 +4,8 @@
  * 売買記録(/journal)のルーティング。server.js から app.use(journalRoutes({ db })) で組み込む。
  *
  * 【この画面の約束】(docs/JOURNAL.md)
- *   ・判断(JNL_DECISION)は追記のみ。編集の口は作らない。訂正は新しい行で元の行を指す。
- *     結果を見てから理由を書き換えると、記録が自分に都合よく変わってしまうため。
+ *   ・判断(JNL_DECISION)を直せるのは書いた当日(日本時間)だけ。翌日からの訂正は新しい行で元の行を指す。
+ *     結果を見てから理由を書き換えると、記録が自分に都合よく変わってしまうため。日付は DB のトリガーで確かめる(ddl/49)。
  *   ・保有は約定から毎回計算する。保有の表を別に持たない。
  *   ・写真は画面側で長辺1600pxのJPEGに縮めてから送る(位置情報などのEXIFも落ちる)。
  *     サーバーは JPEG/PNG の中身であることだけ確かめて、そのまま保存する。
@@ -179,6 +179,37 @@ function inlineQuestions(list, { codes, date }) {
   if (!Array.isArray(list)) throw new BadRequest('questions の形式が不正です');
   if (list.length > 20) throw new BadRequest('一度に書ける調べたいことは20件までです');
   return list.map((b) => questionInput({ codes, askedDate: date, ...b }));
+}
+
+/** 判断の入力。必須は 判断した日・銘柄コード・本文だけ。partial は送られた項目だけを見る(当日に直すとき) */
+function decisionInput(b, { partial = false } = {}) {
+  const all = {
+    decisionDate: () => vDate(b.decisionDate, '判断した日'),
+    code: () => vCode(b.code),
+    action: () => vEnum(b.action, jq.ACTIONS, '行動', { required: false }),
+    reasonCat: () => vEnum(b.reasonCat, jq.REASONS, '理由の分類', { required: false }),
+    reasonText: () => vText(b.reasonText, '本文', 4000, { required: true }),
+    ideaSource: () => vEnum(b.ideaSource, jq.SOURCES, '情報源', { required: false }),
+    expectRetPct: () => vNum(b.expectRetPct, '想定リターン(%)', { min: -100, max: 1000 }),
+    horizonWeeks: () => vNum(b.horizonWeeks, '想定期間(週)', { min: 0, max: 520 }),
+    invalidation: () => vText(b.invalidation, '次の行動への条件', 1000),
+    confidence: () => vNum(b.confidence, '確信度', { min: 1, max: 5, int: true }),
+    plannedStopPct: () => vNum(b.plannedStopPct, '予定の損切り(%)', { min: 0, max: 100 }),
+    sizeNote: () => vText(b.sizeNote, 'サイズの考え', 500),
+    emotion: () => vText(Array.isArray(b.emotion) ? b.emotion.join(',') : b.emotion, '状態', 200),
+  };
+  const out = {};
+  Object.keys(all).forEach((k) => {
+    if (!partial || Object.prototype.hasOwnProperty.call(b, k)) out[k] = all[k]();
+  });
+  return out;
+}
+
+/** 判断の保存で DB が断ったときの理由を、画面に出せる文にする */
+function decisionDbError(e) {
+  if (e.errorNum === 1400) return new BadRequest('行動・理由の分類なしでは保存できません。ddl/49_journal_decision_light.sql を GD_JQUANTS で流してください');
+  if (e.errorNum === 20001) return new BadRequest('直せるのは書いた当日だけです。「訂正する」で新しく書いてください');
+  return e;
 }
 
 function noteInput(b) {
@@ -415,9 +446,15 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       const all = pnlByCode(book.positions, quotes, book.realized);
       const pnl = {};
       new Set(rows.map((d) => d.code)).forEach((cd) => { if (all.has(cd)) pnl[cd] = all.get(cd); });
-      return { rows, pnl };
+      // 判断の間に挟む売買の1行(入庫・出庫は約定ではないので出さない)
+      const trades = {};
+      const shown = new Set(rows.map((d) => d.code));
+      book.trades.filter((t) => shown.has(t.code) && !['DEPOSIT', 'WITHDRAW'].includes(t.positionEffect)).forEach((t) => {
+        (trades[t.code] = trades[t.code] || []).push({ d: t.tradeDate, side: t.side, sideRaw: t.sideRaw, kind: t.positionKind, qty: t.qty, price: t.price });
+      });
+      return { rows, pnl, trades };
     });
-    res.json({ count: out.rows.length, rows: out.rows, pnl: out.pnl });
+    res.json({ count: out.rows.length, rows: out.rows, pnl: out.pnl, trades: out.trades });
   }));
 
   // 購入検討リストごとの判断(証券会社で注文するときに見る一覧)
@@ -432,22 +469,7 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
 
   router.post('/api/journal/decisions', wrap(async (req, res) => {
     const b = req.body || {};
-    const d = {
-      decisionDate: vDate(b.decisionDate, '判断した日'),
-      code: vCode(b.code),
-      action: vEnum(b.action, jq.ACTIONS, '行動'),
-      reasonCat: vEnum(b.reasonCat, jq.REASONS, '理由の分類'),
-      reasonText: vText(b.reasonText, '理由', 4000, { required: true }),
-      ideaSource: vEnum(b.ideaSource, jq.SOURCES, '情報源', { required: false }),
-      expectRetPct: vNum(b.expectRetPct, '想定リターン(%)', { min: -100, max: 1000 }),
-      horizonWeeks: vNum(b.horizonWeeks, '想定期間(週)', { min: 0, max: 520 }),
-      invalidation: vText(b.invalidation, '次の行動への条件', 1000),
-      confidence: vNum(b.confidence, '確信度', { min: 1, max: 5, int: true }),
-      plannedStopPct: vNum(b.plannedStopPct, '予定の損切り(%)', { min: 0, max: 100 }),
-      sizeNote: vText(b.sizeNote, 'サイズの考え', 500),
-      emotion: vText(Array.isArray(b.emotion) ? b.emotion.join(',') : b.emotion, '状態', 200),
-      supersedesId: b.supersedesId ? vId(b.supersedesId, '訂正元') : null,
-    };
+    const d = { ...decisionInput(b), supersedesId: b.supersedesId ? vId(b.supersedesId, '訂正元') : null };
     const questions = inlineQuestions(b.questions, { codes: d.code, date: d.decisionDate });
     const out = await db.withConnection(async (c) => {
       const info = await jq.lookupCode(c, d.code);
@@ -455,7 +477,7 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       if (d.supersedesId && !(await jq.decisionExists(c, d.supersedesId))) {
         throw new BadRequest(`訂正元の判断 #${d.supersedesId} がありません`);
       }
-      const decisionId = await jq.insertDecision(c, d);
+      const decisionId = await jq.insertDecision(c, d).catch((e) => { throw decisionDbError(e); });
       const questionIds = [];
       for (const q of questions) {
         questionIds.push(await jq.insertQuestion(c, { ...q, decisionId, noteId: null }, { doCommit: false }));
@@ -465,6 +487,34 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       return { decisionId, questionIds, tagSync };
     });
     res.status(201).json(out);
+  }));
+
+  // 書いた当日の判断を直す。送られた項目だけを書き換える(個別チャートの欄からは本文だけ)
+  router.put('/api/journal/decisions/:id', wrap(async (req, res) => {
+    const decisionId = vId(req.params.id, '判断ID');
+    const b = req.body || {};
+    const d = decisionInput(b, { partial: true });
+    const out = await db.withConnection(async (c) => {
+      const head = await jq.fetchDecisionKey(c, decisionId);
+      if (!head) throw new NotFound(`判断 #${decisionId} がありません`);
+      if (d.code && !(await jq.lookupCode(c, d.code))) throw new BadRequest(`銘柄マスタに ${d.code} がありません`);
+      await jq.updateDecision(c, decisionId, d).catch((e) => { throw decisionDbError(e); });
+      const questions = inlineQuestions(b.questions, { codes: d.code || head.code, date: d.decisionDate || head.decisionDate });
+      const questionIds = [];
+      for (const q of questions) {
+        questionIds.push(await jq.insertQuestion(c, { ...q, decisionId, noteId: null }, { doCommit: false }));
+      }
+      await c.commit();
+      const tagSync = d.action === 'PASS' || head.action === 'PASS' ? await syncTagsSafe(c) : null;
+      return { decisionId, questionIds, tagSync };
+    });
+    res.json(out);
+  }));
+
+  // 1つの銘柄への書き込み(個別チャートの右の欄。最初の読み込みは /api/stockchart が一緒に返す)
+  router.get('/api/journal/stock-notes', wrap(async (req, res) => {
+    const code = vCode(req.query.code);
+    res.json({ code, notes: await db.withConnection((c) => jq.fetchStockNotes(c, code)) });
   }));
 
   // 判断を記録した時点の値(損失回避チェックから記録したときだけある)

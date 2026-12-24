@@ -300,8 +300,9 @@ function pnlByCode(positions, quotes, realized) {
     const e = get(p.code);
     const q = quotes.get(p.code);
     const v = valuePosition(p, q ? q.close : null);
-    if (!e.held) e.held = { cost: 0, pnl: 0, pnlPct: null, close: q ? q.close : null, closeDate: q ? q.date : null };
+    if (!e.held) e.held = { cost: 0, qty: 0, pnl: 0, pnlPct: null, close: q ? q.close : null, closeDate: q ? q.date : null };
     e.held.cost += p.cost;
+    e.held.qty += p.qty;
     e.held.pnl = e.held.pnl === null || v.pnl === null ? null : e.held.pnl + v.pnl;
   }
   for (const e of out.values()) {
