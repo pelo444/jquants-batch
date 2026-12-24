@@ -182,3 +182,52 @@
 .stk-svg .trade-wash.s { fill: rgba(166,60,40,0.12); stroke: var(--critical); }
 .stk-svg .trade-wash.mix { fill: var(--sel-wash); stroke: var(--muted); }
 .stk-legend .trade-tag { background: var(--good-wash); border-radius: 3px; padding: 0 5px; }
+
+/* ---------- 書き込みの欄(2026-12-24) ---------- */
+/* チャートと欄を横に並べる。欄の高さはチャートの枠に合わせ、はみ出す分は欄の中でスクロールする(チャートの高さは変えない) */
+.stk-main { display: flex; align-items: stretch; gap: 12px; margin: 14px 20px; }
+.stk-main > .panel { margin: 0; }
+.stk-main > .stk-chart { flex: 1 1 0; min-width: 0; }
+.stk-notes { flex: 0 0 320px; position: relative; padding: 0; background: var(--paper); }
+.nt-inner { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.nt-write { flex: none; padding: 14px 16px 12px; border-bottom: 1px solid var(--border); }
+.nt-text {
+  display: block; width: 100%; resize: vertical; padding: 8px 10px;
+  font-family: var(--diary-font); font-size: 13px; line-height: 1.6;
+  border-radius: 6px; border: 1px solid var(--border); background: var(--page); color: var(--text-primary);
+}
+.nt-bar { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.nt-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; position: relative; padding: 2px 16px 16px; }
+.nt-item { padding: 12px 0; border-bottom: 1px dashed var(--border); }
+.nt-item.hot { background: var(--sel-wash); }
+.nt-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 2px; }
+.nt-head .link { margin-left: auto; font-size: 12px; }
+.nt-d, .nt-trade b { font-size: 14px; font-weight: 400; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.nt-w { font-size: 12px; color: var(--text-secondary); margin-left: 4px; }
+.nt-act { font-size: 12px; color: var(--text-secondary); background: var(--tag-wash); border-radius: 3px; padding: 0 5px; }
+.nt-trade { padding: 8px 0; font-size: 12px; color: var(--good); border-bottom: 1px dashed var(--border); }
+.stk-notes .diary { font-size: 13px; line-height: 1.75; }
+/* 見出しの行: 欄を閉じているときは、最新の書き込みを1行だけ出す。行の高さはボタンがあっても変えない */
+.stk-chart .stk-head { flex-wrap: nowrap; }
+.stk-chart .stk-head .panel-title, .stk-chart .stk-head .meta { white-space: nowrap; }
+.stk-chart .stk-head .meta { overflow: hidden; text-overflow: ellipsis; }
+.nt-latest { flex: 1 1 0; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--diary-font); font-size: 13px; }
+.nt-btn { flex: none; padding: 1px 10px; white-space: nowrap; }
+/* 書き込みのある日の印 */
+.stk-svg .note-mark { cursor: pointer; }
+.stk-svg .note-line { pointer-events: none; stroke: var(--series-2); stroke-width: 1; stroke-dasharray: 1 3; shape-rendering: crispEdges; }
+.stk-svg .note-wash { fill: var(--paper); stroke: var(--series-2); stroke-width: 1; }
+.stk-svg .note-mark.hot .note-line { stroke-width: 3; stroke-dasharray: none; stroke: var(--series-3); }
+.stk-svg .note-mark.hot .note-wash { fill: var(--series-3); }
+@media (max-width: 900px) {
+  .stk-main { flex-direction: column; }
+  .stk-main > .stk-chart { flex: none; }
+  .stk-notes { flex: none; }
+  .nt-inner { position: static; }
+  .nt-list { max-height: 60vh; }
+}
+@media (max-width: 720px) {
+  .stk-checks { flex-wrap: wrap; white-space: normal; }
+  .stk-main { margin-left: 10px; margin-right: 10px; }
+  .stk-chart .stk-head { flex-wrap: wrap; }
+}

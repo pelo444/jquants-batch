@@ -21,6 +21,7 @@
   background: var(--page); color: var(--text-primary);
 }
 .form textarea { resize: vertical; line-height: 1.5; }
+.form textarea.diary { font-family: var(--diary-font); font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
 .code-input { width: 110px; font-variant-numeric: tabular-nums; }
 .unit-wrap { display: flex; align-items: center; gap: 4px; font-weight: 400; color: var(--muted); }
 .form input.num { width: 90px; }
@@ -50,56 +51,14 @@
 td.wrap { white-space: normal; min-width: 160px; }
 .kind { font-size: 11px; color: var(--text-secondary); }
 
-/* 判断カード */
-.dcard {
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
-  padding: 10px 14px; margin-bottom: 10px; max-width: 980px;
-}
-.dcard.superseded { opacity: .6; }
-.dhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; }
-.dhead .act { font-weight: 700; font-size: 13px; }
+.act { font-weight: 700; }
 .act.BUY, .act.ADD { color: var(--good); }
 .act.SELL, .act.TRIM { color: var(--critical); }
 .act.PASS, .act.HOLD { color: var(--text-secondary); }
-.dhead .nm { font-weight: 600; }
-.dhead .id { color: var(--muted); font-variant-numeric: tabular-nums; }
-.flag {
-  font-size: 10px; border-radius: 3px; padding: 0 5px; border: 1px solid var(--border); color: var(--text-secondary);
-}
-.flag.late { border-color: var(--critical); color: var(--critical); }
-/* 左: 本文(理由・次の行動への条件・振り返り)、右: メタ情報(項目名 値 を縦に) */
-.dgrid { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 18px; margin-top: 8px; }
-.dmain { min-width: 0; }
-.dbody { font-size: 14px; line-height: 1.75; white-space: pre-wrap; margin: 0; color: var(--text-primary); }
-.dsec { margin-top: 10px; }
-.dsec-k { font-size: 11px; color: var(--muted); margin-bottom: 1px; }
-.dsec-v { font-size: 13px; line-height: 1.7; white-space: pre-wrap; color: var(--text-primary); }
-.dside {
-  margin: 0; padding-left: 14px; border-left: 1px solid var(--border);
-  display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; align-content: start;
-  font-size: 11px; line-height: 1.6;
-}
-.dside dt { color: var(--text-secondary); font-weight: 600; }
-.dside dd { margin: 0; color: var(--text-secondary); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-/* 表の小見出し(判断したとき / その後)は2列にまたがり、太字にする */
-.dside .dside-h { grid-column: 1 / -1; margin-top: 6px; padding-top: 4px; border-top: 1px dashed var(--border);
-  color: var(--text-secondary); font-weight: 400; }
-/* 小見出しの行頭の目印 */
-.dside .dside-h::before { content: "▼"; color: var(--series-1); font-size: 9px; margin-right: 4px; vertical-align: 1px; }
-.dside .dside-h.first { margin-top: 0; padding-top: 0; border-top: 0; }
-/* 判断のときの項目: 1項目ずつ角丸の背景で塊にする */
-/* 右の表の列(250px + 間18px)には食い込ませず、左の列の幅で折り返す */
-.dchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; margin-right: 268px; }
 .dchip { font-size: 12px; color: var(--text-secondary); background: var(--hover-wash); border-radius: 12px; padding: 2px 10px; }
-@media (max-width: 720px) {
-  .dgrid { grid-template-columns: 1fr; }
-  .dchips { margin-right: 0; }
-  .dside { padding-left: 0; border-left: 0; border-top: 1px solid var(--border); padding-top: 6px; }
-}
 .pos { color: var(--good) !important; }
 .neg { color: var(--critical) !important; }
 .pending { color: var(--muted); }
-.reviews { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; font-size: 12px; }
 .review { margin: 4px 0; }
 .review .verdict { font-weight: 600; margin-right: 6px; }
 .dactions { display: flex; gap: 12px; margin-top: 8px; }
@@ -107,13 +66,6 @@ td.wrap { white-space: normal; min-width: 160px; }
 .review-form .grid { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 
 /* メモ */
-.ncard {
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
-  padding: 10px 14px; margin-bottom: 10px; max-width: 980px;
-}
-.ncard .nhead { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-secondary); align-items: baseline; }
-.ncard .nhead .date { font-weight: 600; color: var(--text-primary); }
-.ncard .nbody { white-space: pre-wrap; font-size: 13px; margin: 6px 0; }
 .nimgs { display: flex; flex-wrap: wrap; gap: 12px; }
 .nimg { display: flex; flex-direction: column; gap: 4px; width: 260px; }
 .nimg img { width: 260px; max-height: 260px; object-fit: contain; border-radius: 6px; border: 1px solid var(--border); background: var(--page); cursor: zoom-in; }
@@ -277,37 +229,14 @@ details.more > summary { cursor: pointer; font-size: 12px; color: var(--text-sec
 details.more > summary:hover { background: var(--hover-wash); }
 details.more .more-body { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 
-/* 判断カードの「その後」の小さな表(株価・TOPIX・差) */
-.dside dd.after { grid-column: 1 / -1; }
-.after-t { width: auto; border-collapse: collapse; font-size: 11px; }
-.after-t thead { position: static; }
-.after-t th, .after-t td { padding: 0 10px 0 0; border: 0; white-space: nowrap; position: static; background: none; }
-.after-t thead th { font-weight: 400; color: var(--muted); text-align: right; }
-.after-t thead th:first-child, .after-t tbody th { text-align: left; font-weight: 600; color: var(--text-secondary); }
-.after-t td { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
-.after-t td[colspan] { text-align: left; }
-
 /* 「銘柄で絞る」のプルダウン(判断・メモ)。選択肢は「コード 銘柄名 ・ 最新の行動」 */
 .filter-row select.code-select {
   font: inherit; font-size: 13px; padding: 5px 8px; max-width: 100%;
   border-radius: 6px; border: 1px solid var(--border);
   background: var(--page); color: var(--text-primary);
 }
-/* 損益: 判断のカード(右の列)と、判断フォームの売買記録の枠 */
-.dside dd .pnl-line { white-space: nowrap; }
+/* 損益: 判断フォームの売買記録の枠 */
 .code-history .ch-pnl { font-variant-numeric: tabular-nums; }
-
-/* 訂正済みの判断は一番上の行だけ出す。行を押すと中身が出る */
-.dcard.collapsed .dgrid, .dcard.collapsed .dchips, .dcard.collapsed .dactions,
-.dcard.collapsed .snap-slot, .dcard.collapsed .review-slot { display: none; }
-.dcard.superseded .dhead { cursor: pointer; }
-.dhead .fold { color: var(--muted); font-size: 10px; width: 1em; }
-
-/* 同じ銘柄の、最新ではない判断。左に下げて幅を狭め、最新の判断にぶら下がる形にする */
-.dcard.older { margin-left: 32px; max-width: 900px; }
-@media (max-width: 760px) {
-  .dcard.older { margin-left: 12px; max-width: none; }
-}
 
 /* 購入検討リストごとの判断(注文のときに見る表)。注文で打ち込む株数・買値は背景色で示す */
 #buyListTable td { vertical-align: top; }
@@ -319,7 +248,6 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
 /* 判断のカード: 見出しの下の株数・買値・損切り価格 */
 .dorder { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .dorder .key { padding: 0 6px; border-radius: 3px; }
-.dcard.collapsed .dorder { display: none; }
 @media (max-width: 700px) {
   #buyListTable thead { display: none; }
   #buyListTable, #buyListTable tbody { display: block; }
@@ -329,4 +257,75 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
   #buyListTable td.why { grid-column: 1 / -1; min-width: 0; white-space: pre-wrap; }
 }
 /* 画面送りで、上部バーの下に隠れないようにする */
-#decisionForm, #decisionList { scroll-margin-top: 60px; }
+#decisionForm, .diary-bar, .dentry { scroll-margin-top: calc(var(--topbar-h, 50px) + 60px); }
+
+/* ---------- 日記の見た目(判断・メモ。2026-12-24) ---------- */
+/* 並べ方は銘柄グループ(/groups)と同じ: 上の表は左右いっぱい、その下(入力の枠・履歴)は左右中央。
+   中央の幅も銘柄グループの2列分(572+40+572)に合わせ、中の枠はどれもその幅いっぱいにして左右をそろえる */
+.diary-center { max-width: 1184px; margin: 20px auto 0; }
+#paneNotes, #paneQuestions { width: min(980px, 100% - 40px); margin-left: auto; margin-right: auto; }
+#paneDecisions .form, #paneNotes .form, #paneNotes .transcribe { max-width: none; }
+.diary-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 20px 0 10px; }
+.diary-bar .filter-row { margin: 0; }
+.diary-layout { display: flex; align-items: flex-start; gap: 28px; }
+/* 目次。本文と一緒に流れず、画面に残る */
+.diary-nav {
+  flex: 0 0 220px; position: sticky; top: calc(var(--topbar-h, 50px) + 12px);
+  max-height: calc(100vh - var(--topbar-h, 50px) - 24px); overflow-y: auto;
+}
+.diary-nav button {
+  display: flex; gap: 8px; width: 100%; padding: 6px; text-align: left; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--text-primary); background: none; border: 0; border-bottom: 1px solid var(--border);
+}
+.diary-nav button:hover { background: var(--hover-wash); }
+.diary-nav button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diary-nav button small { font-size: 12px; color: var(--muted); }
+.paper {
+  flex: 1 1 auto; min-width: 0; padding: 0 24px 32px;
+  background: var(--paper); border: 1px solid var(--border); border-radius: 8px;
+}
+/* 銘柄名・日付の見出し。スクロールしても上部バーの下に残る */
+.dtitle {
+  position: sticky; top: var(--topbar-h, 50px); z-index: 5; background: var(--paper);
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 16px 0 8px;
+  border-bottom: 2px solid var(--series-1); font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+.dtitle h3 { margin: 0; font-size: 16px; line-height: 1.3; color: var(--text-primary); }
+.dtitle h3.big { font-size: var(--diary-date); }
+.dtitle b { font-size: 15px; }
+.dcode { font-size: 14px; color: var(--link); }
+.dsect { padding-bottom: 22px; scroll-margin-top: var(--topbar-h, 50px); }
+.dentry { display: grid; align-items: baseline; grid-template-columns: 104px minmax(0, 1fr) 48px; gap: 0 12px; padding-top: 12px; }
+.dentry.bydate { grid-template-columns: minmax(0, 1fr) 48px; padding-top: 14px; }
+.dentry.trade { padding-top: 8px; font-size: 13px; color: var(--good); }
+.dday { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-secondary); }
+.dday b { font-size: var(--diary-date); font-weight: 400; color: var(--text-primary); }
+.paper .diary { font-size: 14px; line-height: 1.8; }
+.paper .diary.sub { font-size: 13px; }
+.dact {
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; font-size: 11px; color: var(--text-secondary);
+  background: var(--tag-wash); border-radius: 3px; padding: 1px 6px; margin-right: 8px; vertical-align: 2px;
+}
+.dmore { justify-self: end; font-size: 12px; }
+.dentry h4 { margin: 0; font-size: 15px; line-height: 1.5; }
+.dentry h4.many { font-size: 14px; line-height: 1.7; }
+.dname { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.dname:hover { background: var(--hover-wash); }
+.review { font-size: 13px; }
+/* 「詳しく」を押したときの中身 */
+.dt { margin-top: 8px; padding: 10px 12px; border-radius: 6px; background: var(--hover-wash); font-size: 12px; color: var(--text-secondary); }
+.dt-row { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.dt-row:first-child { margin-top: 0; }
+.dt-old { margin-top: 6px; white-space: pre-line; }
+.dactions { flex-wrap: wrap; font-size: 12px; }
+.dt .dorder { margin-top: 0; }
+/* メモ */
+.nentry { padding: 14px 0 12px; border-bottom: 1px dashed var(--border); }
+@media (max-width: 900px) {
+  .diary-nav { display: none; }
+}
+@media (max-width: 720px) {
+  .paper { padding: 0 14px 24px; }
+  .dentry, .dentry.bydate { grid-template-columns: minmax(0, 1fr) auto; }
+  .dentry .dday { grid-column: 1 / -1; }
+}

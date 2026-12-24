@@ -48,6 +48,10 @@
   /* 日々の確認の出来事で、予想の上方・下方(増配・減配)を含む行に引く蛍光ペン */
   --hl-up: rgba(255,232,40,0.55);       /* 黄の蛍光ペン: 上方・増配 */
   --hl-down: rgba(255,110,160,0.38);    /* 桃の蛍光ペン: 下方・減配 */
+  /* 日記として読む文(判断・メモ・個別チャートの書き込み)の地の色・書体・日付の大きさ。地は枠(.panel・.card)と同じ色にして、画面の色の系統を増やさない(2026-12-24) */
+  --paper: var(--surface-1);
+  --diary-date: 16px;
+  --diary-font: "Hiragino Maru Gothic ProN", "Hiragino Maru Gothic Pro", "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
 
 html, body { margin: 0; padding: 0; height: 100%; }
@@ -255,6 +259,10 @@ td.dim { color: var(--muted); }
 }
 .tags { color: var(--muted); font-size: 11px; }
 .note { font-size: 11px; color: var(--muted); margin: 8px 2px 0; }
+
+/* 日記の本文(判断・メモ・個別チャートの書き込み) */
+.diary { font-family: var(--diary-font); white-space: pre-line; overflow-wrap: anywhere; color: var(--text-primary); }
+.diary.sub { color: var(--text-secondary); margin-top: 4px; }
 
 /* ---------- チャート ---------- */
 #chartFrame {

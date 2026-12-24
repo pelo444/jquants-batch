@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>個別チャート | 大福帳</title>
-<link rel="stylesheet" href="/style.css?v=20261115b">
+<link rel="stylesheet" href="/style.css?v=20261224b">
 <!-- ?v= は更新のたびに上げる(静的ファイルはブラウザに1時間キャッシュされるため。journal.html と同じ) -->
-<link rel="stylesheet" href="/stockchart.css?v=20261217a">
+<link rel="stylesheet" href="/stockchart.css?v=20261224e">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 2v12M12 1v13' stroke='%236B705C' stroke-width='1'/%3E%3Crect x='2.5' y='5' width='3' height='6' fill='%23F7F9FA' stroke='%236B705C'/%3E%3Crect x='10.5' y='4' width='3' height='5' fill='%236B705C' stroke='%236B705C'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -66,6 +66,7 @@
         <label><input type="checkbox" id="showEarn" checked> 決算発表日</label>
         <label><input type="checkbox" id="showTrade" checked> 約定日</label>
         <label><input type="checkbox" id="showProfile" checked> 価格帯別出来高</label>
+        <label><input type="checkbox" id="showNote" checked> 書き込み</label>
       </span>
     </div>
   </section>
@@ -94,10 +95,14 @@
     <div class="stk-watch-list" id="watchList"></div>
   </section>
 
+  <!-- チャートと、右の書き込みの欄(stockchartNotes.js)。欄を開くとチャートの幅だけが縮む -->
+  <div class="stk-main">
   <section class="panel stk-chart" id="chartPanel" hidden>
     <div class="stk-head">
       <h2 class="panel-title" id="stockTitle"></h2>
       <span class="meta" id="stockMeta"></span>
+      <span class="nt-latest" id="noteLatest"></span>
+      <button type="button" class="btn nt-btn" id="notesBtn" aria-controls="notesPanel" hidden></button>
     </div>
     <div class="stk-info" id="infoRow"></div>
     <div class="stk-legend" id="legendRow"></div>
@@ -105,6 +110,21 @@
       <svg id="chart" class="stk-svg" role="img" aria-label="株価チャート"></svg>
     </div>
   </section>
+  <aside class="panel stk-notes" id="notesPanel" aria-label="書き込み" hidden>
+    <div class="nt-inner">
+      <div class="nt-write">
+        <textarea class="nt-text" id="noteText" rows="3" maxlength="4000"></textarea>
+        <div class="nt-bar">
+          <span id="noteToday"></span>
+          <span class="status" id="noteStatus" role="status"></span>
+          <span class="spacer"></span>
+          <button type="button" class="btn primary" id="noteSave" title="⌘+Enter でも書けます">書く</button>
+        </div>
+      </div>
+      <div class="nt-list" id="noteList"></div>
+    </div>
+  </aside>
+  </div>
 
   <!-- 価格帯別出来高。期間はチャートに出している範囲(左右に引いてずらすと一緒に変わる) -->
   <section class="panel stk-chart" id="profilePanel" hidden>
@@ -131,6 +151,7 @@
 <script src="/codeLookup.js?v=20261021a"></script>
 <script src="/stockchartCalc.js?v=20261122b"></script>
 <script src="/stockchartFin.js?v=20261125a"></script>
-<script src="/stockchart.js?v=20261217a"></script>
+<script src="/stockchartNotes.js?v=20261224a"></script>
+<script src="/stockchart.js?v=20261224b"></script>
 </body>
 </html>

@@ -23,6 +23,8 @@
  *
  * 【URL】?code=6613&tf=d&range=6m。開いている状態をそのまま URL に持つ(ブックマーク・貼り付け用)。
  *
+ * 【書き込み】右の欄(stockchartNotes.js)。書き込みのある日に「書」の印を付ける。欄を開くとグラフの幅だけが縮む。
+ *
  * 【調査対象】画面上部の一覧(DB の JNL_CHART_WATCH、ddl/39)。選ぶとその銘柄に切り替わる。
  *   前へ・次へのボタンと、上下の矢印キー(入力欄にいないとき)で順に送る。表示中の銘柄は背景色で示す。
  */
@@ -57,7 +59,7 @@
     tf: 'd',
     ind: 'ma',    // 株価に重ねる指標(移動平均線 / ボリンジャーバンド)
     range: { d: TF.d.range, w: TF.w.range, m: TF.m.range },
-    show: { pivot: true, margin: true, earn: true, trade: true, profile: true },
+    show: { pivot: true, margin: true, earn: true, trade: true, profile: true, note: true },
     data: null,   // API の返り値
     bars: null,   // いまの足種の足
     ma: null,     // 移動平均(日足は4本、週足・月足は3本)
@@ -65,6 +67,7 @@
     bbLines: null,// ±1σ〜±3σ の線
     mg: null,     // 信用残(足の位置つき)
     er: null,     // 決算発表日(足の位置つき)
+    nt: [],       // 書き込みのある日(足の位置つき)
     i0: 0, i1: 0, // 表示している範囲 [i0, i1)
     hover: null,  // { i, y } カーソルのある足
     geo: null,    // 直近の描画の寸法
@@ -189,6 +192,7 @@
           $('chartPanel').hidden = true;
           $('profilePanel').hidden = true;
           renderFin(j);
+          notes.setStock(null);
           flash(j.shortCode + ' ' + j.name + ' の株価データがありません');
           return;
         }
@@ -197,6 +201,8 @@
         $('stockMeta').textContent = [j.market, j.sector, j.delisted ? '上場廃止' : '', '株価は ' + ymdSlash(j.d[j.d.length - 1]) + ' まで']
           .filter(Boolean).join(' ・ ');
         document.title = j.shortCode + ' ' + j.name + ' - 個別チャート';
+        // 欄の開閉でチャートの幅が決まるので、描く前に反映する
+        notes.setStock({ code: j.code, shortCode: j.shortCode, name: j.name, notes: j.journal && j.journal.notes, trades: j.journal && j.journal.trades });
         prepare();
         applyRange();
         writeUrl();
@@ -239,7 +245,17 @@
     state.er = C.attachEarnings(state.bars, d.earnings);
     // 約定日(売買記録)。決算発表日と同じやり方で足の位置に当てる(週足・月足ではその週・月の足に入る)
     state.tr = C.attachEarnings(state.bars, (d.journal && d.journal.trades) || []);
+    prepareNotes();
     state.hover = null;
+  }
+
+  /** 書き込みのある日を足の位置に当てる。まだ足の無い日(今日など)の書き込みは、最後の足に付ける */
+  function prepareNotes() {
+    var j = state.data.journal;
+    var last = state.bars.d[state.bars.d.length - 1];
+    var list = ((j && j.notes) || []).map(function (n) { return { d: n.d > last ? last : n.d, noteDate: n.d }; });
+    list.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    state.nt = C.attachEarnings(state.bars, list);
   }
 
   /** 期間のボタンに合わせて、表示する範囲を最新の足で終わるように置く */
@@ -277,7 +293,9 @@
   function layout() {
     var hasMargin = state.show.margin && state.mg.length > 0;
     var W = Math.max(320, Math.floor(wrap.clientWidth));
-    var top = svg.getBoundingClientRect().top + window.pageYOffset;
+    // 上の2行(その足の値・凡例)が折り返した分は数えない。右の欄を開いて幅が縮んでも、段の高さが変わらないように
+    var extra = ['infoRow', 'legendRow'].reduce(function (s, id) { return s + Math.max(0, $(id).offsetHeight - 18); }, 0);
+    var top = svg.getBoundingClientRect().top + window.pageYOffset - extra;
     var minH = hasMargin ? MIN_H.withMargin : MIN_H.noMargin;
     var H = Math.max(minH, Math.floor(window.innerHeight - top - 30));
     var avail = H - AXIS_H - GAP * (hasMargin ? 2 : 1) - 1;
@@ -337,7 +355,8 @@
     // 高安値のラベルと決算発表日の札が入る分だけ、上下を空ける
     var padT = 8 + (state.show.pivot ? 28 : 0) + (state.show.earn ? 16 : 0);
     var tradeOn = state.show.trade && state.tr.some(function (t) { return t.i >= i0 && t.i < i1; });
-    var padB = 8 + (state.show.pivot ? 28 : 0) + (tradeOn ? 16 : 0);
+    var noteOn = state.show.note && state.nt.some(function (t) { return t.i >= i0 && t.i < i1; });
+    var padB = 8 + (state.show.pivot ? 28 : 0) + (tradeOn ? 16 : 0);   // 書き込みの札のためには空けない(足を縮めないため)
     var pr = g.price;
     var unitPx = (pr.h - padT - padB) / (hi - lo);
     var yP = function (v) { return pr.top + padT + (hi - v) * unitPx; };
@@ -383,6 +402,7 @@
     }
 
     //---- 約定日(売買記録。2026-12-04)。決算発表日と同じ縦の点線で、札は株価の段の下端に置く(決算の札と重ねない)
+    var tradeBoxes = [];   // 札の左右の端。書き込みの札を横にずらすのに使う
     if (tradeOn) {
       var lastTradeX = -Infinity;
       var tyBox = pr.top + pr.h - 16;
@@ -402,7 +422,31 @@
           s.push('<rect class="trade-wash ' + sc + '" x="' + px(bx) + '" y="' + px(tyBox) + '" width="' + w + '" height="14" rx="3"/>');
           s.push('<text class="earn-text" text-anchor="middle" x="' + f1(bx + w / 2 + 0.5) + '" y="' + (tyBox + 11) + '">' + esc(label) + '</text>');
           lastTradeX = bx + w;
+          tradeBoxes.push([bx, bx + w]);
         }
+      });
+    }
+
+    //---- 書き込みのある日。札は約定日の札と同じ段に置き、重なるときは横に並べる
+    if (noteOn) {
+      var nyBox = pr.top + pr.h - 16;
+      var lastNoteX = -Infinity;
+      state.nt.forEach(function (t) {
+        if (t.i < i0 || t.i >= i1) return;
+        var x = g.x(t.i);
+        var bx = Math.max(g.x0 + 1, Math.min(g.x1 - 19, x - 9));
+        tradeBoxes.forEach(function (b) {
+          if (bx + 18 <= b[0] || bx >= b[1]) return;
+          bx = b[1] + 19 <= g.x1 - 1 ? b[1] + 1 : b[0] - 19;
+        });
+        var dates = t.items.map(function (it) { return it.noteDate; });
+        s.push('<g class="note-mark" data-d="' + dates.join(' ') + '"><line class="note-line" x1="' + px(x) + '" x2="' + px(x) + '" y1="' + pr.top + '" y2="' + px(nyBox) + '"/>');
+        if (bx - lastNoteX >= 1) { // 札が重なるときは線だけにする
+          s.push('<rect class="note-wash" x="' + px(bx) + '" y="' + px(nyBox) + '" width="18" height="14" rx="3"/>' +
+            '<text class="earn-text" text-anchor="middle" x="' + f1(bx + 9.5) + '" y="' + (nyBox + 11) + '">書</text>');
+          lastNoteX = bx + 18;
+        }
+        s.push('</g>');
       });
     }
 
@@ -920,11 +964,31 @@
     if (!state.data) return;
     writeUrl(); render();
   });
-  [['showPivot', 'pivot'], ['showMargin', 'margin'], ['showEarn', 'earn'], ['showTrade', 'trade'], ['showProfile', 'profile']].forEach(function (pair) {
+  [['showPivot', 'pivot'], ['showMargin', 'margin'], ['showEarn', 'earn'], ['showTrade', 'trade'], ['showProfile', 'profile'], ['showNote', 'note']].forEach(function (pair) {
     $(pair[0]).addEventListener('change', function () {
       state.show[pair[1]] = $(pair[0]).checked;
       if (state.data) render();
     });
+  });
+
+  //---------------------------------------------------------------- 書き込み(右の欄)
+  var notes = window.StockNotes.create({
+    onToggle: function () { if (state.data && state.bars) render(); },
+    onNotes: function (list) {
+      if (!state.data || !state.data.journal) return;
+      state.data.journal.notes = list;
+      prepareNotes();
+      render();
+    },
+    onHot: function (d) {
+      Array.prototype.forEach.call(svg.querySelectorAll('.note-mark'), function (el) {
+        el.classList.toggle('hot', !!d && el.getAttribute('data-d').split(' ').indexOf(d) >= 0);
+      });
+    },
+  });
+  svg.addEventListener('click', function (ev) {
+    var m = ev.target.closest && ev.target.closest('.note-mark');
+    if (m) notes.showDate(m.getAttribute('data-d').split(' ').pop());
   });
 
   var codeInput = $('codeInput');

@@ -367,8 +367,8 @@
   //================================================================== 判断
   function initDecisionForm() {
     var f = $('decisionForm');
-    fillSelect(f.elements.action, meta.actions, LABELS.action, false);
-    fillSelect(f.elements.reasonCat, meta.reasons, LABELS.reason, false);
+    fillSelect(f.elements.action, meta.actions, LABELS.action, true);
+    fillSelect(f.elements.reasonCat, meta.reasons, LABELS.reason, true);
     fillSelect(f.elements.ideaSource, meta.sources, LABELS.source, true);
     f.elements.decisionDate.value = meta.today;
     f.elements.decisionDate.max = meta.today;
@@ -430,13 +430,17 @@
   }
 
   var supersedesId = null;
+  var editingDecisionId = null;   // 書いた当日の判断を直しているとき
+  /** 訂正(新しい行として残す)か、書いた当日なら直接直す。null でやめる */
   function setSupersede(d) {
-    supersedesId = d ? d.decisionId : null;
+    supersedesId = d && !d.canEdit ? d.decisionId : null;
+    editingDecisionId = d && d.canEdit ? d.decisionId : null;
+    $('decisionSubmit').textContent = editingDecisionId ? '直す' : '判断を記録する';
     var b = $('supersedeBanner');
     if (!d) { b.hidden = true; return; }
     b.hidden = false;
-    b.innerHTML = '判断 #' + d.decisionId + '(' + esc(d.decisionDate) + ' ' + esc(LABELS.action[d.action]) + ' ' +
-      esc(short(d.code)) + ')の<strong>訂正</strong>として記録します。元の記録は残ります。 ' +
+    b.innerHTML = '判断 #' + d.decisionId + '(' + esc(d.decisionDate) + ' ' + esc(short(d.code)) +
+      (d.canEdit ? ')を直しています。直せるのは書いた当日だけです。 ' : ')の<strong>訂正</strong>として記録します。元の記録は残ります。 ') +
       '<button class="link" type="button" id="cancelSupersede">やめる</button>';
     $('cancelSupersede').onclick = function () { setSupersede(null); };
   }
@@ -486,13 +490,15 @@
     d.questions = pendingQ.decision.slice();
     setStatus('decisionStatus', '保存中…');
     try {
-      var r = await api('POST', BASE_PATH + '/api/journal/decisions', d);
+      var editing = editingDecisionId;
+      var r = editing ? await api('PUT', BASE_PATH + '/api/journal/decisions/' + editing, d)
+        : await api('POST', BASE_PATH + '/api/journal/decisions', d);
       setStatus('decisionStatus', '');
       var dts = tagSyncText(r.tagSync);
       var snapText = '';
       var snapErr = false;
       var fromList = fromCheck ? fromCheck.listId : null;
-      if (fromCheck) {
+      if (fromCheck && !editing) {
         setStatus('decisionStatus', '判断時の値を残しています…');
         try {
           var sr = await api('POST', BASE_PATH + '/api/purchase/snapshot', { decisionId: r.decisionId, listId: fromCheck.listId, runId: fromCheck.runId });
@@ -504,7 +510,7 @@
         setStatus('decisionStatus', '');
         clearFromCheck();
       }
-      flash('判断 #' + r.decisionId + ' を記録しました' + (r.questionIds.length ? '(調べたいこと ' + r.questionIds.length + '件)' : '') +
+      flash('判断 #' + r.decisionId + (editing ? ' を直しました' : ' を記録しました') + (r.questionIds.length ? '(調べたいこと ' + r.questionIds.length + '件)' : '') +
         (dts.text ? '。' + dts.text : '') + snapText, dts.isError || snapErr);
       pendingQ.decision = [];
       renderPendingQ('decision');
@@ -569,7 +575,6 @@
         sel.innerHTML = buyLists.map(function (l) {
           return '<option value="' + l.listId + '">' + esc(l.name) + '(' + l.rows.length + '銘柄)' + (l.closed ? ' ・ 検討終了' : '') + '</option>';
         }).join('');
-        sel.hidden = !buyLists.length;
         if (buyLists.some(function (l) { return String(l.listId) === want; })) sel.value = want;
         setStatus('buyListStatus', '');
         renderBuyList();
@@ -583,15 +588,15 @@
   function renderBuyList() {
     var id = $('buyListSel').value;
     var l = buyLists.filter(function (x) { return String(x.listId) === id; })[0];
-    $('buyListWrap').hidden = !l;
-    if (!l) { setStatus('buyListStatus', '購入検討リストから記録した判断で、まだ買っていないものはありません'); return; }
+    $('buyListSec').hidden = !l;   // まだ買っていない銘柄が無ければ、見出しごと出さない
+    if (!l) return;
     $('buyListTable').innerHTML = '<thead><tr><th>コード</th><th>銘柄</th><th>行動</th><th class="num-col">株数</th>' +
       '<th class="num-col">買値</th><th class="num-col">買う額</th><th class="num-col">損切り価格</th><th>理由・条件</th><th>判断</th></tr></thead><tbody>' +
       l.rows.map(function (r) {
         var o = r.order || {};
         return '<tr' + (r.action === 'PASS' ? ' class="pass"' : '') + '><td class="code" data-label="コード">' + esc(short(r.code)) + '</td>' +
           '<td class="name" data-label="銘柄" title="' + esc(r.name || '') + '">' + esc(r.name || '') + '</td>' +
-          '<td data-label="行動"><span class="act ' + r.action + '">' + esc(LABELS.action[r.action]) + '</span></td>' +
+          '<td data-label="行動"><span class="act ' + r.action + '">' + esc(LABELS.action[r.action] || '—') + '</span></td>' +
           '<td class="num-col key" data-label="株数">' + (o.shares ? num(o.shares) + '株' : '—') + '</td>' +
           '<td class="num-col key" data-label="買値">' + yenPrice(o.price) + '</td>' +
           '<td class="num-col" data-label="買う額">' + (o.yen ? yen(o.yen) + '円' : '—') + '</td>' +
@@ -610,7 +615,8 @@
 
   /** 表の #番号 から、下の判断のカードへ送る。絞り込みで出ていなければ、その銘柄で絞り直す */
   async function gotoCard(id, code) {
-    var find = function () { return document.querySelector('.dcard[data-id="' + id + '"]'); };
+    var find = function () { return document.querySelector('.dentry[data-id="' + id + '"]'); };
+    if (diaryView !== 'stock') setDiaryView('stock');   // 日付ごとでは、同じ文の銘柄がまとまっていて1件ずつの行が無い
     if (!find()) {
       $('decisionAction').value = '';
       fillDecisionCodes();
@@ -646,6 +652,7 @@
       var r = await api('GET', BASE_PATH + '/api/journal/decisions' + (qs.length ? '?' + qs.join('&') : ''));
       decisionCache = r.rows;
       decisionPnl = r.pnl || {};
+      decisionTrades = r.trades || {};
       var codes = {};
       r.rows.forEach(function (d) { codes[d.code] = 1; });
       setStatus('decisionListStatus', r.count + '件(' + Object.keys(codes).length + '銘柄)');
@@ -655,109 +662,187 @@
     }
   }
 
-  // 右の列: 「項目名 値」を縦に並べる(dt/dd)。判断前・その後は小見出しで区切る
-  function kv(k, v) { return '<dt>' + k + '</dt><dd>' + v + '</dd>'; }
-
-  /** その後: 20日後・60日後の株価とTOPIXの増減率、その差を小さな表で出す */
-  function afterTable(e) {
-    function row(label, ret, topix, exr) {
-      if (exr === null || exr === undefined) {
-        return '<tr><th>' + label + '</th><td colspan="3"><span class="pending">未到来</span></td></tr>';
-      }
-      return '<tr><th>' + label + '</th><td>' + signed(ret, 1, '%') + '</td><td>' + signed(topix, 1, '%') +
-        '</td><td>' + signed(exr, 1, 'pt') + '</td></tr>';
-    }
-    return '<dd class="after"><table class="after-t"><thead><tr><th></th><th>株価</th><th>TOPIX</th><th>差</th></tr></thead><tbody>' +
-      row('20日後', e.ret20, e.topix20, e.exr20) + row('60日後', e.ret60, e.topix60, e.exr60) + '</tbody></table></dd>';
-  }
-
-  function evalHtml(e) {
-    return '<dt class="dside-h first">判断したとき</dt>' +
-      kv('20日', signed(e.ret20Pre, 1, '%')) +
-      kv('日次ボラ', e.vol20 === null ? '—' : Number(e.vol20).toFixed(2) + '%') +
-      kv('高値から', signed(e.dd250, 1, '%')) +
-      kv('売買代金', e.turnover20 === null ? '—' : Number(e.turnover20).toFixed(1) + '億/日') +
-      '<dt class="dside-h">その後</dt>' + afterTable(e) +
-      (e.baseDate ? kv('基準', esc(e.baseDate) + ' 終値 ' + num(e.baseClose, 1)) : '');
-  }
-
-  /**
-   * 判断のカードの右の列に出す損益。その銘柄をいま持っていれば含み損益、売った約定があれば約定ごとの損益(新しい順に3件まで)。
-   * どちらも無い銘柄(見送りなど)では何も出さない
+  //------------------------------------------------------------------ 判断を日記のように読む
+  /*
+   * 銘柄ごと: 銘柄の見出し(保有と損益は見出しに1回だけ)の下に、書き込みと売買を新しい順に並べる。
+   * 日付ごと: 日付の見出しの下に銘柄と本文。同じ日に同じ文を書いた銘柄は1つにまとめる。
+   * 見出しは画面の上に残る。判断したときの値動き・分類・操作は「詳しく」を押したときだけ出す。
    */
-  function pnlHtml(p) {
-    if (!p || (!p.held && !p.sells.length)) return '';
-    var h = '<dt class="dside-h">損益</dt>';
-    if (p.held) {
-      h += kv('<span title="' + esc(p.held.closeDate || '') + ' の終値で計算">今の含み損益</span>', pnlText(p.held.pnl, p.held.pnlPct));
+  var WD = ['日', '月', '火', '水', '木', '金', '土'];
+  var diaryView = 'stock';
+  try { if (localStorage.getItem('journal.diaryView') === 'date') diaryView = 'date'; } catch (e) { /* noop */ }
+  var decisionTrades = {};       // 銘柄 → 約定 [{d, side, sideRaw, kind, qty, price}]
+  var openDetail = {};           // 「詳しく」を開いている判断
+
+  function wdOf(d) { return WD[new Date(d + 'T00:00:00Z').getUTCDay()]; }
+  function mdOf(d) { return (+d.slice(5, 7)) + '/' + (+d.slice(8, 10)); }
+  /** 今年でない日付には年を付ける */
+  function yearOf(d) { return d.slice(0, 4) === meta.today.slice(0, 4) ? '' : d.slice(0, 4) + '年'; }
+
+  /** 詳しく: 株数と損切り、判断したときの値動きとその後、選んだ項目、訂正前の文、操作 */
+  function detailHtml(d) {
+    var chips = '';
+    function chip(k, v) { chips += '<span class="dchip">' + k + '：' + v + '</span>'; }
+    if (d.reasonCat) chip('理由の分類', esc(LABELS.reason[d.reasonCat] || d.reasonCat));
+    if (d.ideaSource) chip('情報源', esc(LABELS.source[d.ideaSource]));
+    if (d.confidence) chip('確信度', d.confidence + '/5');
+    if (d.emotion) chip('状態', esc(d.emotion));
+    if (d.expectRetPct !== null || d.horizonWeeks !== null) {
+      chip('想定', (d.expectRetPct !== null ? d.expectRetPct + '%' : '—') + (d.horizonWeeks !== null ? ' / ' + d.horizonWeeks + '週' : ''));
     }
-    if (p.sells.length) {
-      var lines = p.sells.slice(0, 3).map(function (s) {
-        return '<div class="pnl-line">' + esc(s.tradeDate) + ' ' + pnlText(s.pnl, s.pnlPct) + '</div>';
-      });
-      if (p.sells.length > 3) lines.push('<div class="pnl-line">ほか ' + (p.sells.length - 3) + '回</div>');
-      if (p.sells.length > 1) {
-        lines.push('<div class="pnl-line">合計 ' + signed(p.realizedTotal, 0, '円') +
-          (p.realizedUnknown ? '(不明 ' + p.realizedUnknown + '回を除く)' : '') + '</div>');
-      }
-      h += kv('売却の損益', lines.join(''));
+    // 損切りと株数は上の行に出す。書き足しのあるサイズの考えだけ、ここにも出す
+    var o = d.order;
+    if (d.plannedStopPct !== null && !(o && o.stopPct !== null)) chip('損切り', d.plannedStopPct + '%下');
+    if (d.sizeNote && !(o && o.noteIsTemplate)) chip('サイズ', esc(d.sizeNote));
+    var e = d.eval;
+    function after(label, ret, topix) {
+      return '<span>' + label + ' ' + (ret === null || ret === undefined ? '<span class="pending">まだ</span>'
+        : signed(ret, 1, '%') + '(TOPIX ' + signed(topix, 1, '%') + ')') + '</span>';
     }
-    return h;
+    var old = '';
+    var seen = {};
+    for (var p = d; p && p.supersedesId && !seen[p.supersedesId];) {
+      seen[p.supersedesId] = 1;
+      p = decisionCache.filter(function (x) { return x.decisionId === p.supersedesId; })[0];
+      if (p) old += '<div class="dt-old"><span class="pending">訂正前 #' + p.decisionId + '(' + esc(mdOf(p.decisionDate)) + ')</span> ' + esc(p.reasonText) + '</div>';
+    }
+    return '<div class="dt">' + orderHtml(o) +
+      '<div class="dt-row">' +
+      (e.baseDate ? '<span>' + esc(mdOf(e.baseDate)) + ' の終値 ' + num(e.baseClose, e.baseClose % 1 ? 1 : 0) + '円</span>' : '') +
+      '<span>前の20日 ' + signed(e.ret20Pre, 1, '%') + '</span>' +
+      '<span>高値から ' + signed(e.dd250, 1, '%') + '</span>' +
+      '<span>日次ボラ ' + (e.vol20 === null ? '—' : num(e.vol20, 1) + '%') + '</span>' +
+      '<span>売買代金 ' + (e.turnover20 === null ? '—' : num(e.turnover20, 1) + '億円/日') + '</span></div>' +
+      '<div class="dt-row">' + after('その後の20日', e.ret20, e.topix20) + after('その後の60日', e.ret60, e.topix60) + '</div>' +
+      (chips ? '<div class="dt-row">' + chips + '</div>' : '') + old +
+      '<div class="dactions">' +
+      '<button class="link" type="button" data-supersede="' + d.decisionId + '">' + (d.canEdit ? '直す' : '訂正する') + '</button>' +
+      (d.hasSnapshot ? '<button class="link" type="button" data-snap="' + d.decisionId + '">判断時の値</button>' : '') +
+      '<button class="link" type="button" data-review="' + d.decisionId + '">振り返りを書く</button>' +
+      '<button class="link" type="button" data-q-add="decision:' + d.decisionId + ':' + esc(d.code) + '">調べたいことを追加</button>' +
+      qLinkHtml('decision', d.decisionId) + '<span class="pending">#' + d.decisionId + (d.lateEntry ? ' ・ 後から記録' : '') + '</span></div>' +
+      '<div class="snap-slot"></div><div class="review-slot"></div></div>';
   }
 
-  function renderDecisions(rows) {
+  /** 本文。行動は選んだときだけ小さく出す */
+  function bodyHtml(d) {
+    return '<div class="diary">' + (d.action ? '<span class="dact">' + esc(LABELS.action[d.action]) + '</span>' : '') + esc(d.reasonText) + '</div>' +
+      (d.conditions ? '<div class="diary sub">' + esc(d.conditions) + '</div>' : '') +
+      d.reviews.map(function (v) {
+        return '<div class="review"><span class="verdict">' + esc(mdOf(v.reviewDate)) + ' 振り返り: ' + esc(LABELS.verdict[v.reasonVerdict] || '') + '</span>' +
+          esc(v.outcomeNote || '') + (v.lesson ? '<br><span class="pending">教訓: </span>' + esc(v.lesson) : '') + '</div>';
+      }).join('');
+  }
+  function moreBtn(d) {
+    var on = !!openDetail[d.decisionId];
+    return '<button class="link dmore" type="button" data-detail="' + d.decisionId + '" aria-expanded="' + on + '">' + (on ? '閉じる' : '詳しく') + '</button>';
+  }
+  function detailSlot(d) { return '<div class="dt-slot">' + (openDetail[d.decisionId] ? detailHtml(d) : '') + '</div>'; }
+
+  /** 銘柄の見出しの右: 持っていれば 株数・平均取得単価 → 終値・損益率。持っていなければ売却の損益 */
+  function heldHtml(p) {
+    var price = function (v) { return num(v, v % 1 ? 1 : 0) + '円'; };
+    if (p && p.held) {
+      var h = p.held;
+      return '<span>' + num(h.qty) + '株　' + price(h.cost / h.qty) + (h.close === null ? '' : ' → ' + price(h.close)) + '</span>' +
+        (h.pnlPct === null ? '' : '<b title="' + esc(h.closeDate || '') + ' の終値で計算">' + signed(h.pnlPct, 1, '%') + '</b>');
+    }
+    if (p && p.sells.length) return '<span>売却の損益 ' + signed(p.realizedTotal, 0, '円') + (p.realizedUnknown ? '(不明 ' + p.realizedUnknown + '回を除く)' : '') + '</span>';
+    return '<span>持っていない</span>';
+  }
+
+  function tradeRow(t) {
+    return '<div class="dentry trade"><div class="dday"><b>' + mdOf(t.d) + '</b> <span>' + wdOf(t.d) + (yearOf(t.d) ? ' ' + yearOf(t.d) : '') + '</span></div>' +
+      '<div>' + num(t.qty) + '株 ' + (t.kind === 'CASH' ? (t.side === 'B' ? '買い' : '売り') : esc(LABELS.kind[t.kind] + ' ' + (t.sideRaw || ''))) +
+      ' ' + num(t.price, t.price % 1 ? 1 : 0) + '円</div></div>';
+  }
+
+  function renderByStock(rows) {
+    var by = {};
+    var order = [];
+    rows.forEach(function (d) {
+      if (!by[d.code]) { by[d.code] = { code: d.code, name: d.name || '', items: [], last: '', lastId: 0 }; order.push(d.code); }
+      var g = by[d.code];
+      g.items.push(d);
+      if (d.decisionDate > g.last || (d.decisionDate === g.last && d.decisionId > g.lastId)) { g.last = d.decisionDate; g.lastId = d.decisionId; }
+    });
+    order.sort(function (a, b) { return by[a].last < by[b].last ? 1 : by[a].last > by[b].last ? -1 : by[b].lastId - by[a].lastId; });
+    $('diaryNav').innerHTML = order.map(function (c) {
+      return '<button type="button" data-jump="c' + esc(c) + '"><span>' + esc(by[c].name || short(c)) + '</span><small>' + mdOf(by[c].last) + '</small></button>';
+    }).join('');
+    return order.map(function (c) {
+      var g = by[c];
+      var list = g.items.map(function (d) {
+        return { d: d.decisionDate, k: 1, id: d.decisionId, h: '<div class="dentry" data-id="' + d.decisionId + '"><div class="dday"><b>' + mdOf(d.decisionDate) + '</b> <span>' +
+          wdOf(d.decisionDate) + (yearOf(d.decisionDate) ? ' ' + yearOf(d.decisionDate) : '') + '</span></div><div class="dcol">' + bodyHtml(d) + detailSlot(d) + '</div>' + moreBtn(d) + '</div>' };
+      }).concat((decisionTrades[c] || []).map(function (t) { return { d: t.d, k: 0, id: 0, h: tradeRow(t) }; }));
+      list.sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : b.k - a.k || b.id - a.id; });
+      return '<section class="dsect" data-key="c' + esc(c) + '"><div class="dtitle"><h3>' + esc(g.name || short(c)) + '</h3>' +
+        '<a class="dcode" href="' + BASE_PATH + '/stockchart?code=' + encodeURIComponent(short(c)) + '" title="個別チャートを開く">' + esc(short(c)) + '</a>' +
+        '<span class="spacer"></span>' + heldHtml(decisionPnl[c]) + '</div>' + list.map(function (x) { return x.h; }).join('') + '</section>';
+    }).join('');
+  }
+
+  function renderByDate(rows) {
+    var by = {};
+    rows.forEach(function (d) { (by[d.decisionDate] = by[d.decisionDate] || []).push(d); });
+    var days = Object.keys(by).sort().reverse();
+    $('diaryNav').innerHTML = days.map(function (d) {
+      return '<button type="button" data-jump="d' + d + '"><span>' + (yearOf(d) ? yearOf(d) : '') + mdOf(d) + '(' + wdOf(d) + ')</span><small>' + by[d].length + '件</small></button>';
+    }).join('');
+    return days.map(function (day) {
+      var groups = [];
+      var idx = {};
+      by[day].slice().sort(function (a, b) { return b.decisionId - a.decisionId; }).forEach(function (d) {
+        var key = JSON.stringify([d.reasonText, d.conditions, d.action]);
+        if (idx[key] === undefined) { idx[key] = groups.length; groups.push([]); }
+        groups[idx[key]].push(d);
+      });
+      return '<section class="dsect" data-key="d' + day + '"><div class="dtitle"><h3 class="big">' + mdOf(day) + '</h3><span>' + wdOf(day) + '曜日' +
+        (yearOf(day) ? ' ・ ' + yearOf(day) : '') + '</span></div>' + groups.map(function (g) {
+          var d = g[0];
+          var names = g.map(function (x) {
+            return '<button type="button" class="dname" data-goto-stock="' + esc(x.code) + '" title="この銘柄の書き込みを見る">' + esc(x.name || short(x.code)) + '</button>';
+          }).join('<span class="dsep">、</span>');
+          return '<div class="dentry bydate" data-id="' + d.decisionId + '"><div class="dcol"><h4' + (g.length > 1 ? ' class="many"' : '') + '>' + names + '</h4>' + bodyHtml(d) +
+            (g.length === 1 ? detailSlot(d) : '') + '</div>' + (g.length === 1 ? moreBtn(d) : '') + '</div>';
+        }).join('') + '</section>';
+    }).join('');
+  }
+
+  function renderDecisions(all) {
+    Array.prototype.forEach.call(document.querySelectorAll('#diaryView .seg-btn'), function (b) {
+      b.setAttribute('aria-pressed', String(b.dataset.view === diaryView));
+    });
+    var rows = all.filter(function (d) { return !d.superseded; });   // 訂正前の文は、訂正した行の「詳しく」に出す
     if (!rows.length) {
+      $('diaryNav').innerHTML = '';
       $('decisionList').innerHTML = '<p class="empty">まだ判断の記録がありません。</p>';
       return;
     }
-    // 同じ銘柄で判断が複数あるとき、最新(判断IDが一番大きいもの)以外は幅を狭めて左に下げる
-    var newest = {};
-    rows.forEach(function (d) {
-      if (!newest[d.code] || d.decisionId > newest[d.code]) newest[d.code] = d.decisionId;
-    });
-    $('decisionList').innerHTML = rows.map(function (d) {
-      var older = d.decisionId === newest[d.code] ? '' : ' older';
-      // 判断のときの項目(枠の下部に、1項目ずつ角丸の背景で並べる)
-      function chip(k, v) { return '<span class="dchip">' + k + '：' + v + '</span>'; }
-      var chips = chip('理由の分類', esc(LABELS.reason[d.reasonCat] || d.reasonCat));
-      if (d.ideaSource) chips += chip('情報源', esc(LABELS.source[d.ideaSource]));
-      if (d.confidence) chips += chip('確信度', d.confidence + '/5');
-      if (d.emotion) chips += chip('状態', esc(d.emotion));
-      if (d.expectRetPct !== null || d.horizonWeeks !== null) {
-        chips += chip('想定', (d.expectRetPct !== null ? d.expectRetPct + '%' : '—') +
-          (d.horizonWeeks !== null ? ' / ' + d.horizonWeeks + '週' : ''));
-      }
-      // 損切りと株数は見出しの下の行に出す。書き足しのあるサイズの考えだけ、ここにも出す
-      var o = d.order;
-      if (d.plannedStopPct !== null && !(o && o.stopPct !== null)) chips += chip('損切り', d.plannedStopPct + '%下');
-      if (d.sizeNote && !(o && o.noteIsTemplate)) chips += chip('サイズ', esc(d.sizeNote));
-      return '<div class="dcard' + older + (d.superseded ? ' superseded collapsed' : '') + '" data-id="' + d.decisionId + '">' +
-        '<div class="dhead"' + (d.superseded ? ' role="button" tabindex="0" aria-expanded="false" title="押すと中身が出ます"' : '') + '>' +
-        (d.superseded ? '<span class="fold">▶</span>' : '') +
-        '<span class="id">#' + d.decisionId + '</span><span>' + esc(d.decisionDate) + '</span>' +
-        '<span class="act ' + d.action + '">' + esc(LABELS.action[d.action]) + '</span>' +
-        '<span class="code">' + esc(short(d.code)) + '</span><span class="nm">' + esc(d.name || '') + '</span>' +
-        (d.supersedesId ? '<span class="flag">#' + d.supersedesId + ' の訂正</span>' : '') +
-        (d.superseded ? '<span class="flag">訂正済み</span>' : '') +
-        (d.lateEntry ? '<span class="flag late" title="判断した日より2日以上あとに書いた記録">後から記録</span>' : '') +
-        '</div>' + orderHtml(o) +
-        '<div class="dgrid"><div class="dmain">' +
-        '<div class="dbody">' + esc(d.reasonText) + '</div>' +
-        (d.invalidation ? '<div class="dsec"><div class="dsec-k">次の行動への条件</div><div class="dsec-v">' + esc(d.invalidation) + '</div></div>' : '') +
-        (d.reviews.length ? '<div class="reviews">' + d.reviews.map(function (v) {
-          return '<div class="review"><span class="verdict">' + esc(v.reviewDate) + ' ' + esc(LABELS.verdict[v.reasonVerdict]) + '</span>' +
-            esc(v.outcomeNote || '') + (v.lesson ? '<br><span class="pending">教訓: </span>' + esc(v.lesson) : '') + '</div>';
-        }).join('') + '</div>' : '') +
-        '</div><dl class="dside">' + evalHtml(d.eval) + pnlHtml(decisionPnl[d.code]) + '</dl></div>' +
-        '<div class="dchips">' + chips + '</div>' +
-        '<div class="dactions">' +
-        (d.hasSnapshot ? '<button class="link" type="button" data-snap="' + d.decisionId + '">判断時の値</button>' : '') +
-        '<button class="link" type="button" data-review="' + d.decisionId + '">振り返りを書く</button>' +
-        '<button class="link" type="button" data-supersede="' + d.decisionId + '">訂正する</button>' +
-        '<button class="link" type="button" data-q-add="decision:' + d.decisionId + ':' + esc(d.code) + '">調べたいことを追加</button>' +
-        qLinkHtml('decision', d.decisionId) + '</div>' +
-        '<div class="snap-slot"></div><div class="review-slot"></div></div>';
-    }).join('');
+    $('decisionList').innerHTML = diaryView === 'date' ? renderByDate(rows) : renderByStock(rows);
+  }
+
+  function setDiaryView(v) {
+    diaryView = v;
+    try { localStorage.setItem('journal.diaryView', v); } catch (e) { /* noop */ }
+    renderDecisions(decisionCache);
+  }
+  /** 見出しは上部バーの下に止まるので、その高さを CSS に渡す(幅が狭いと上部バーは2行以上になる) */
+  function syncTopbar() {
+    document.documentElement.style.setProperty('--topbar-h', document.querySelector('.topbar').offsetHeight + 'px');
+  }
+  function jumpTo(key) {
+    var el = $('decisionList').querySelector('[data-key="' + key + '"]');
+    if (el) el.scrollIntoView({ block: 'start' });
+  }
+  function toggleDetail(btn, id) {
+    var d = decisionCache.filter(function (x) { return x.decisionId === id; })[0];
+    if (!d) return;
+    openDetail[id] = !openDetail[id];
+    btn.closest('.dentry').querySelector('.dt-slot').innerHTML = openDetail[id] ? detailHtml(d) : '';
+    btn.textContent = openDetail[id] ? '閉じる' : '詳しく';
+    btn.setAttribute('aria-expanded', String(openDetail[id]));
   }
 
   //------------------------------------------------------------------ 判断時の値(損失回避チェックから記録したとき)
@@ -869,8 +954,8 @@
     f.elements.decisionDate.value = d.decisionDate;
     f.elements.code.value = short(d.code);
     f.elements.code.dispatchEvent(new Event('blur'));
-    f.elements.action.value = d.action;
-    f.elements.reasonCat.value = d.reasonCat;
+    f.elements.action.value = d.action || '';
+    f.elements.reasonCat.value = d.reasonCat || '';
     f.elements.ideaSource.value = d.ideaSource || '';
     f.elements.reasonText.value = d.reasonText;
     f.elements.invalidation.value = d.invalidation || '';
@@ -886,7 +971,7 @@
       b.setAttribute('aria-pressed', em.indexOf(b.dataset.emotion) >= 0 ? 'true' : 'false');
     });
     // 任意の項目に値があれば「その他の項目」を開く
-    $('decisionMore').open = !!(d.ideaSource || d.expectRetPct !== null || d.horizonWeeks !== null || d.plannedStopPct !== null ||
+    $('decisionMore').open = !!(d.action || d.reasonCat || d.invalidation || d.ideaSource || d.expectRetPct !== null || d.horizonWeeks !== null || d.plannedStopPct !== null ||
       d.sizeNote || d.confidence || d.emotion);
     setSupersede(d);
     f.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1030,16 +1115,14 @@
       $('noteList').innerHTML = '<p class="empty">メモはまだありません。</p>';
       return;
     }
+    var prev = null;
     $('noteList').innerHTML = rows.map(function (n) {
-      return '<div class="ncard" data-note="' + n.noteId + '"><div class="nhead"><span class="date">' + esc(n.noteDate) + '</span>' +
-        '<span class="id">#' + n.noteId + '</span>' +
-        (n.codes.length ? '<span>' + n.codes.map(function (c) { return esc(short(c)); }).join(', ') + '</span>' : '') +
-        (n.ideaSource ? '<span>' + esc(LABELS.source[n.ideaSource]) + '</span>' : '') +
-        qLinkHtml('note', n.noteId) +
-        '<span class="spacer"></span><button class="link" type="button" data-q-add="note:' + n.noteId + ':' + esc(n.codes.join(',')) + '">調べたいことを追加</button>' +
-        '<button class="link" type="button" data-edit-note="' + n.noteId + '">編集</button>' +
-        '<button class="link" type="button" data-del-note="' + n.noteId + '">削除</button></div>' +
-        (n.body ? '<div class="nbody">' + esc(n.body) + '</div>' : '') +
+      // 日付の見出しは、日が変わったときだけ出す
+      var head = n.noteDate === prev ? '' : '<div class="dtitle"><h3 class="big">' + mdOf(n.noteDate) + '</h3><span>' + wdOf(n.noteDate) + '曜日' +
+        (yearOf(n.noteDate) ? ' ・ ' + yearOf(n.noteDate) : '') + '</span></div>';
+      prev = n.noteDate;
+      return head + '<div class="nentry" data-note="' + n.noteId + '">' +
+        (n.body ? '<div class="diary">' + esc(n.body) + '</div>' : '') +
         (n.images.length ? '<div class="nimgs">' + n.images.map(function (im) {
           return '<div class="nimg"><a href="' + BASE_PATH + '/api/journal/images/' + im.imageId + '" target="_blank" rel="noopener">' +
             '<img loading="lazy" src="' + BASE_PATH + '/api/journal/images/' + im.imageId + '" alt="写真 #' + im.imageId + '"></a>' +
@@ -1048,7 +1131,13 @@
             '<button class="link" type="button" data-del-img="' + im.imageId + '">写真を削除</button>' +
             '<span>#' + im.imageId + (im.transcribedAt ? '' : ' ・ 未') + '</span></div></div>';
         }).join('') + '</div>' : '') +
-        '</div>';
+        '<div class="dactions">' +
+        (n.codes.length ? '<span class="pending">' + n.codes.map(function (c) { return esc(short(c)); }).join(', ') + '</span>' : '') +
+        (n.ideaSource ? '<span class="pending">' + esc(LABELS.source[n.ideaSource]) + '</span>' : '') +
+        '<button class="link" type="button" data-edit-note="' + n.noteId + '">編集</button>' +
+        '<button class="link" type="button" data-q-add="note:' + n.noteId + ':' + esc(n.codes.join(',')) + '">調べたいことを追加</button>' +
+        qLinkHtml('note', n.noteId) +
+        '<button class="link" type="button" data-del-note="' + n.noteId + '">削除</button></div></div>';
     }).join('');
   }
 
@@ -1503,9 +1592,12 @@
       $('noteList').scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    if ((el = t.closest('.dcard.superseded > .dhead'))) { toggleCard(el); return; }
-    if ((el = t.closest('[data-snap]'))) { toggleSnapshot(el.closest('.dcard'), Number(el.dataset.snap)); return; }
-    if ((el = t.closest('[data-review]'))) { openReviewForm(el.closest('.dcard'), Number(el.dataset.review)); return; }
+    if ((el = t.closest('#diaryView [data-view]'))) { setDiaryView(el.dataset.view); return; }
+    if ((el = t.closest('[data-jump]'))) { jumpTo(el.dataset.jump); return; }
+    if ((el = t.closest('[data-goto-stock]'))) { setDiaryView('stock'); jumpTo('c' + el.dataset.gotoStock); return; }
+    if ((el = t.closest('[data-detail]'))) { toggleDetail(el, Number(el.dataset.detail)); return; }
+    if ((el = t.closest('[data-snap]'))) { toggleSnapshot(el.closest('.dentry'), Number(el.dataset.snap)); return; }
+    if ((el = t.closest('[data-review]'))) { openReviewForm(el.closest('.dentry'), Number(el.dataset.review)); return; }
     if ((el = t.closest('[data-supersede]'))) { startSupersede(Number(el.dataset.supersede)); return; }
     if ((el = t.closest('[data-qinline-add]'))) { addPendingQ(el.dataset.qinlineAdd); return; }
     if ((el = t.closest('[data-qinline-del]'))) {
@@ -1582,23 +1674,6 @@
     } catch (e) { flash(e.message, true); }
   });
 
-  /** 訂正済みのカードの開閉 */
-  function toggleCard(head) {
-    var card = head.parentNode;
-    var open = card.classList.toggle('collapsed') === false;
-    head.setAttribute('aria-expanded', open ? 'true' : 'false');
-    var f = head.querySelector('.fold');
-    if (f) f.textContent = open ? '▼' : '▶';
-  }
-
-  document.addEventListener('keydown', function (ev) {
-    if (ev.key !== 'Enter' && ev.key !== ' ') return;
-    var head = ev.target.closest && ev.target.closest('.dcard.superseded > .dhead');
-    if (!head) return;
-    ev.preventDefault();
-    toggleCard(head);
-  });
-
   //================================================================== 起動
   async function init() {
     try {
@@ -1617,11 +1692,15 @@
     $('dataMeta').textContent = '';
     fillSelect($('decisionAction'), meta.actions, LABELS.action, false);
     $('decisionAction').insertAdjacentHTML('afterbegin', '<option value="" selected>最新の行動で絞る(すべて)</option>');
+    syncTopbar();
+    window.addEventListener('resize', syncTopbar);
     refreshCodeOptions();
     $('buyListSel').onchange = renderBuyList;
     // 損失回避チェックからの判断は別タブで書くので、このタブに戻ったときに一覧を取り直す
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && loaded.decisions) loadBuyLists();
+      if (document.hidden || !loaded.decisions) return;
+      loadBuyLists();
+      if (!document.querySelector('.review-form')) loadDecisions();   // 個別チャートの欄で書いた分。振り返りの書きかけは消さない
     });
     // 銘柄購入タブでリストの名前を変えたら、リスト名の出ている表を取り直す
     document.addEventListener('purchase-list-renamed', function () { if (loaded.decisions) loadBuyLists(); });

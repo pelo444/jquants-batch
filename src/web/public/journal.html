@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>売買記録 | 大福帳</title>
-<link rel="stylesheet" href="/style.css?v=20261021a">
+<link rel="stylesheet" href="/style.css?v=20261224b">
 <!-- ?v= は更新のたびに上げる。静的ファイルはブラウザに1時間キャッシュされるため(server.js の maxAge)、
      上げないと新しいHTMLに古いJSが組み合わさって、新しいボタンが反応しない -->
 <link rel="stylesheet" href="/purchase.css?v=20261224a">
-<link rel="stylesheet" href="/journal.css?v=20261224a">
+<link rel="stylesheet" href="/journal.css?v=20261224j">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='2' width='10' height='12' rx='1.5' fill='none' stroke='%232a78d6' stroke-width='1.6'/%3E%3Cpath d='M5.5 6h5M5.5 9h5' stroke='%232a78d6' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -128,13 +128,16 @@
   <!-- ==================== 判断 ==================== -->
   <section class="pane" id="paneDecisions" hidden>
 
-    <h2>購入検討リストごとの判断</h2>
-    <div class="filter-row">
-      <select id="buyListSel" class="code-select" aria-label="購入検討リスト"></select>
-      <span class="status" id="buyListStatus"></span>
+    <div id="buyListSec" hidden>
+      <h2>購入検討リストごとの判断</h2>
+      <div class="filter-row">
+        <select id="buyListSel" class="code-select" aria-label="購入検討リスト"></select>
+      </div>
+      <div class="table-wrap" id="buyListWrap"><table id="buyListTable"></table></div>
     </div>
-    <div class="table-wrap" id="buyListWrap" hidden><table id="buyListTable"></table></div>
+    <span class="status" id="buyListStatus"></span>
 
+    <div class="diary-center">
     <h2>判断を書く</h2>
 
     <form class="card form" id="decisionForm" autocomplete="off">
@@ -147,15 +150,11 @@
           <span class="lookup" data-lookup-for="code"></span>
         </label>
         <div class="code-history" id="codeHistory" hidden aria-live="polite"></div>
-        <label><span class="lbl">行動<span class="req">必須</span></span><select name="action" required></select></label>
-        <label><span class="lbl">理由の分類<span class="req">必須</span></span><select name="reasonCat" required></select></label>
       </div>
-      <label class="wide"><span class="lbl">理由<span class="req">必須</span></span>
-        <textarea name="reasonText" rows="3" required placeholder="なぜ今この判断をするのか"></textarea></label>
-      <label class="wide">次の行動への条件 <span class="hint">どうなったら、何をするか。株価・株価以外(決算など)・時間のそれぞれで</span>
-        <textarea name="invalidation" rows="3" placeholder="例: 買値から −10% で全部売る / 次の決算で営業益の前年同期比が +10% を下回ったら半分売る / 3か月たっても買値 +5% に届かなければ全部売る"></textarea></label>
+      <label class="wide"><span class="lbl">本文<span class="req">必須</span></span>
+        <textarea name="reasonText" class="diary" rows="4" required placeholder="この銘柄について考えたこと"></textarea></label>
       <div class="submit-row">
-        <button class="btn primary" type="submit">判断を記録する</button>
+        <button class="btn primary" type="submit" id="decisionSubmit">判断を記録する</button>
         <span class="status" id="decisionStatus"></span>
       </div>
 
@@ -164,8 +163,12 @@
         <summary>その他の項目(任意)</summary>
         <div class="more-body">
           <div class="grid">
+            <label>行動<select name="action"></select></label>
+            <label>理由の分類<select name="reasonCat"></select></label>
             <label>情報源<select name="ideaSource"></select></label>
           </div>
+          <label class="wide">次の行動への条件 <span class="hint">どうなったら、何をするか。株価・株価以外(決算など)・時間のそれぞれで</span>
+            <textarea name="invalidation" rows="3" placeholder="例: 買値から −10% で全部売る / 次の決算で営業益の前年同期比が +10% を下回ったら半分売る / 3か月たっても買値 +5% に届かなければ全部売る"></textarea></label>
           <div class="grid">
             <label>想定リターン<span class="unit-wrap"><input type="number" name="expectRetPct" step="0.1" class="num"> %</span></label>
             <label>想定期間<span class="unit-wrap"><input type="number" name="horizonWeeks" step="1" min="0" class="num"> 週</span></label>
@@ -191,15 +194,22 @@
       </details>
     </form>
 
-    <h2>記録した判断
-      <span class="h2-note">判断前の値動きと、その後20/60営業日の対TOPIXの差は株価から自動で付きます(分割調整済み・業種規模は未調整)</span>
-    </h2>
-    <div class="filter-row">
-      <select id="decisionAction" class="code-select" aria-label="最新の行動で絞る"><option value="">最新の行動で絞る(すべて)</option></select>
-      <select id="decisionFilter" class="code-select" aria-label="銘柄で絞る"><option value="">銘柄で絞る(すべて)</option></select>
-      <span class="status" id="decisionListStatus"></span>
+    <div class="diary-bar">
+      <span class="seg" id="diaryView" role="group" aria-label="並べ方">
+        <button type="button" class="seg-btn" data-view="stock">銘柄ごと</button>
+        <button type="button" class="seg-btn" data-view="date">日付ごと</button>
+      </span>
+      <div class="filter-row">
+        <select id="decisionAction" class="code-select" aria-label="最新の行動で絞る"><option value="">最新の行動で絞る(すべて)</option></select>
+        <select id="decisionFilter" class="code-select" aria-label="銘柄で絞る"><option value="">銘柄で絞る(すべて)</option></select>
+        <span class="status" id="decisionListStatus"></span>
+      </div>
     </div>
-    <div id="decisionList"></div>
+    <div class="diary-layout">
+      <nav class="diary-nav" id="diaryNav" aria-label="目次"></nav>
+      <div class="paper" id="decisionList"></div>
+    </div>
+    </div>
   </section>
 
   <!-- ==================== メモ ==================== -->
@@ -211,7 +221,7 @@
         <label>関連銘柄<input type="text" name="codes" placeholder="6861, 7203"></label>
         <label>情報源<select name="ideaSource"></select></label>
       </div>
-      <label class="wide">本文<textarea name="body" rows="14" placeholder="見聞きしたこと、思いついたこと"></textarea></label>
+      <label class="wide">本文<textarea name="body" class="diary" rows="10" placeholder="見聞きしたこと、思いついたこと"></textarea></label>
       <div class="wide">
         <span class="field-label">手書きメモの写真</span>
         <input type="file" id="noteImages" accept="image/jpeg,image/png,image/heic,image/heif,image/*" multiple>
@@ -253,7 +263,7 @@
       <button class="link" id="noteSearchClear" type="button">解除</button>
       <span class="status" id="noteListStatus"></span>
     </div>
-    <div id="noteList"></div>
+    <div class="paper" id="noteList"></div>
   </section>
 
   <!-- ==================== 調べたいこと ==================== -->
@@ -350,6 +360,6 @@
 </div>
 <script src="/purchase.js?v=20261224a"></script>
 <script src="/codeLookup.js?v=20261021a"></script>
-<script src="/journal.js?v=20261224b"></script>
+<script src="/journal.js?v=20261224c"></script>
 </body>
 </html>
