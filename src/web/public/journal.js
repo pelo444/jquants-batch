@@ -123,14 +123,13 @@
     return data;
   }
 
-  var flashTimer = null;
   function flash(msg, isError) {
     var el = $('flash');
     el.textContent = msg;
     el.className = 'flash' + (isError ? ' error' : '');
     el.hidden = false;
-    clearTimeout(flashTimer);
-    flashTimer = setTimeout(function () { el.hidden = true; }, isError ? 9000 : 4000);
+    clearTimeout(el.hideTimer);   // 表示欄は purchase.js と共用
+    el.hideTimer = setTimeout(function () { el.hidden = true; }, isError ? 9000 : 4000);
   }
   function setStatus(id, msg, isError) {
     var el = $(id);
@@ -157,11 +156,11 @@
     document.querySelectorAll('#tabs .tab').forEach(function (b) {
       b.setAttribute('aria-selected', b.dataset.tab === name ? 'true' : 'false');
     });
-    var panes = { positions: 'panePositions', decisions: 'paneDecisions', notes: 'paneNotes', questions: 'paneQuestions', import: 'paneImport', account: 'paneAccount' };
+    var panes = { positions: 'panePositions', purchase: 'panePurchase', decisions: 'paneDecisions', notes: 'paneNotes', questions: 'paneQuestions', import: 'paneImport', account: 'paneAccount' };
     Object.keys(panes).forEach(function (k) { $(panes[k]).hidden = k !== name; });
     if (!loaded[name]) {
       loaded[name] = true;
-      ({ positions: loadPositions, decisions: function () { loadBuyLists(); loadDecisions(); }, notes: loadNotes, questions: loadQuestions, import: loadImports, account: loadAccount })[name]();
+      ({ positions: loadPositions, purchase: window.PurchasePane.load, decisions: function () { loadBuyLists(); loadDecisions(); }, notes: loadNotes, questions: loadQuestions, import: loadImports, account: loadAccount })[name]();
     }
     try { history.replaceState(null, '', '#' + name); } catch (e) { /* noop */ }
   }
@@ -1301,6 +1300,7 @@
         $('importPreview').innerHTML = '';
         loadImports();
         loaded.positions = false;
+        showBoughtRemoved(r.boughtRemoved);
         return;
       }
       renderImportPreview(r);
@@ -1308,6 +1308,23 @@
       setStatus('importStatus', e.message, true);
       $('importPreview').innerHTML = '';
     }
+  }
+
+  /** 購入が確認されて購入検討リストから外れた銘柄を、取込の欄に残して知らせる */
+  function showBoughtRemoved(b) {
+    if (!b) return;
+    if (b.error) { setStatus('importStatus', '購入した銘柄を購入検討リストから外せませんでした: ' + b.error, true); return; }
+    if (!b.rows.length) return;
+    var byList = {};
+    var order = [];
+    b.rows.forEach(function (x) {
+      if (!byList[x.listId]) { byList[x.listId] = { name: x.listName, items: [] }; order.push(x.listId); }
+      byList[x.listId].items.push(short(x.code) + (x.name ? ' ' + x.name : ''));
+    });
+    setStatus('importStatus', '購入を確認したので、購入検討リストから外しました。' + order.map(function (id) {
+      return '「' + byList[id].name + '」: ' + byList[id].items.join('、');
+    }).join(' / '));
+    window.PurchasePane.onBought(b.rows);
   }
 
   function renderImportPreview(r) {
@@ -1605,6 +1622,8 @@
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden && loaded.decisions) loadBuyLists();
     });
+    // 銘柄購入タブでリストの名前を変えたら、リスト名の出ている表を取り直す
+    document.addEventListener('purchase-list-renamed', function () { if (loaded.decisions) loadBuyLists(); });
     $('decisionAction').onchange = onDecisionActionChange;
     $('decisionFilter').onchange = onDecisionFilterChange;
     $('noteCode').onchange = loadNotes;
@@ -1626,7 +1645,7 @@
       } catch (e) { setStatus('transStatus', e.message, true); }
     };
     var tab = (location.hash || '').replace('#', '');
-    showTab(['positions', 'decisions', 'notes', 'questions', 'import', 'account'].indexOf(tab) >= 0 ? tab : 'positions');
+    showTab(['positions', 'purchase', 'decisions', 'notes', 'questions', 'import', 'account'].indexOf(tab) >= 0 ? tab : 'positions');
     applyFromCheck();
   }
 

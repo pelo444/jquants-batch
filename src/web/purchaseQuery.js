@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 銘柄購入の流れ(/purchase)のクエリ。設計は claude/purchase_flow_design.md、表は ddl/29_purchase_flow.sql。
+ * 銘柄購入の流れ(売買記録の銘柄購入タブ)のクエリ。設計は claude/purchase_flow_design.md、表は ddl/29_purchase_flow.sql。
  *
  * db.js は outFormat を既定(ARRAY)のままにしているので、呼び出しごとに OUT_FORMAT_OBJECT を指定する
  * (journalQuery.js と同じ)。
@@ -179,6 +179,44 @@ async function createList(conn, { name, note }) {
   return r.outBinds.id[0];
 }
 
+async function renameList(conn, listId, name) {
+  const r = await conn.execute(
+    `UPDATE jnl_candidate_list SET list_name = :name WHERE list_id = :id`, { name, id: listId });
+  await conn.commit();
+  return r.rowsAffected;
+}
+
+/**
+ * 約定で購入(現物の買付・信用の新規買い)が確認された銘柄を、入っているすべてのリストから外す。
+ * 手で外したときと同じく REMOVED_AT を入れるだけで、行は消さない。約定の取込の直後に呼ぶ。
+ *
+ * 外すのは、リストに入れた日以後の約定で、かつリストに入れた後に取り込まれたものがある銘柄だけ。
+ *   ・リストに入れる前の買いでは外さない(持っている銘柄の買い増しを検討できるように)
+ *   ・買って外れた銘柄を入れ直しても、同じ約定でまた外れることはない
+ * ADDED_AT・CREATED_AT は DB の時刻(UTC)なので、約定日と比べるときだけ日本時間に直す。
+ * @returns {Promise<{listId, listName, code, name}[]>} 外した銘柄
+ */
+async function removeBought(conn) {
+  const r = await conn.execute(
+    `SELECT c.cand_id, c.list_id, l.list_name, c.code, em.co_name
+     FROM jnl_candidate c
+     JOIN jnl_candidate_list l ON l.list_id = c.list_id
+     LEFT JOIN equity_master em ON em.code = c.code
+     WHERE c.removed_at IS NULL
+       AND EXISTS (
+         SELECT 1 FROM jnl_trade t
+         WHERE t.code = c.code AND t.side = 'B' AND t.position_effect = 'OPEN'
+           AND t.trade_date >= TRUNC(CAST(c.added_at AS DATE) + 9/24)
+           AND t.created_at > c.added_at)
+     ORDER BY c.list_id, c.added_at, c.cand_id`, {}, OBJ);
+  for (const x of r.rows) {
+    await conn.execute(
+      `UPDATE jnl_candidate SET removed_at = SYSTIMESTAMP WHERE cand_id = :id AND removed_at IS NULL`, { id: x.CAND_ID });
+  }
+  await conn.commit();
+  return r.rows.map((x) => ({ listId: x.LIST_ID, listName: x.LIST_NAME, code: x.CODE, name: x.CO_NAME }));
+}
+
 async function setListClosed(conn, listId, closed) {
   const r = await conn.execute(
     `UPDATE jnl_candidate_list SET closed_at = ${closed ? 'SYSTIMESTAMP' : 'NULL'} WHERE list_id = :id`,
@@ -218,9 +256,11 @@ async function fetchList(conn, listId) {
 /**
  * リストの中身を items に揃える。新しいコードは行を追加、無くなったコードは REMOVED_AT を入れる。
  * 1つのトランザクションで行い、上限(外していない行の数)を超える場合は何も書かない。
+ * known は画面が最後に読んだ時点のコード。そこにあったのに今リストに無い銘柄は、その間に約定の取込などで
+ * 外れたものなので、入れ直さない(開いたままの古い画面から保存しても戻らないように)。
  * @returns {{added: string[], removed: string[]}}
  */
-async function saveItems(conn, listId, items) {
+async function saveItems(conn, listId, items, known = []) {
   if (items.length > MAX_ITEMS) throw Object.assign(new Error(`1つのリストに入れられるのは${MAX_ITEMS}銘柄までです`), { status: 400 });
   // 同じリストへの同時保存で上限や一意索引を越えないよう、リストの行をロックしてから比べる
   await conn.execute(`SELECT list_id FROM jnl_candidate_list WHERE list_id = :id FOR UPDATE`, { id: listId });
@@ -229,7 +269,8 @@ async function saveItems(conn, listId, items) {
   const curSet = new Set(cur.rows.map((x) => x[0]));
   const nextSet = new Set(items.map((i) => i.code));
   const removed = [...curSet].filter((c) => !nextSet.has(c));
-  const added = items.filter((i) => !curSet.has(i.code));
+  const knownSet = new Set(known);
+  const added = items.filter((i) => !curSet.has(i.code) && !knownSet.has(i.code));
 
   for (const code of removed) {
     await conn.execute(
@@ -249,5 +290,5 @@ async function saveItems(conn, listId, items) {
 module.exports = {
   MAX_ITEMS,
   fetchSectors, fetchLists, fetchStockRows, existingCodes,
-  createList, setListClosed, fetchList, saveItems,
+  createList, renameList, removeBought, setListClosed, fetchList, saveItems,
 };

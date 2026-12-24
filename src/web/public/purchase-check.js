@@ -468,7 +468,7 @@
     codes = codes.filter(function (c, i) { return codes.indexOf(c) === i; });
     if (!listId || !codes.length) {
       $('loading').hidden = true;
-      flash('リストと銘柄が指定されていません。銘柄購入の画面から開いてください', true);
+      flash('リストと銘柄が指定されていません。売買記録の銘柄購入タブから開いてください', true);
       return;
     }
     if (codes.length > 5) { flash('損失回避チェックは5銘柄までです。先頭の5銘柄にしました', true); codes = codes.slice(0, 5); }

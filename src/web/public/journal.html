@@ -7,7 +7,8 @@
 <link rel="stylesheet" href="/style.css?v=20261021a">
 <!-- ?v= は更新のたびに上げる。静的ファイルはブラウザに1時間キャッシュされるため(server.js の maxAge)、
      上げないと新しいHTMLに古いJSが組み合わさって、新しいボタンが反応しない -->
-<link rel="stylesheet" href="/journal.css?v=20261221a">
+<link rel="stylesheet" href="/purchase.css?v=20261224a">
+<link rel="stylesheet" href="/journal.css?v=20261224a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='2' width='10' height='12' rx='1.5' fill='none' stroke='%232a78d6' stroke-width='1.6'/%3E%3Cpath d='M5.5 6h5M5.5 9h5' stroke='%232a78d6' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -25,12 +26,12 @@
     <a class="btn" href="/reference">参考情報</a>
     <a class="btn" href="/groups">銘柄グループ</a>
     <a class="btn" href="/demand">シグナル</a>
-    <a class="btn" href="/purchase">銘柄購入</a>
     <a class="btn" href="/journal" aria-current="page">売買記録</a>
   </header>
 
   <nav class="tabs" id="tabs">
     <button class="tab" data-tab="positions" aria-selected="true" type="button">保有</button>
+    <button class="tab" data-tab="purchase" aria-selected="false" type="button">銘柄購入</button>
     <button class="tab" data-tab="decisions" aria-selected="false" type="button">判断</button>
     <button class="tab" data-tab="notes" aria-selected="false" type="button">メモ</button>
     <button class="tab" data-tab="questions" aria-selected="false" type="button">調べたいこと<span class="tab-badge" id="qBadge" hidden></span></button>
@@ -57,6 +58,72 @@
     <h2>約定の一覧 <span class="h2-note" id="tradesNote"></span></h2>
     <div class="table-wrap"><table id="tradesTable"></table></div>
   </section>
+
+  <!-- ==================== 銘柄購入(purchase.js / purchase.css) ==================== -->
+  <div id="panePurchase" hidden>
+    <!-- ==================== 購入検討リスト ==================== -->
+    <section class="panel" id="listPanel">
+      <h2 class="panel-title">購入検討リスト <span class="h2-note" id="purchaseMeta">読み込み中…</span></h2>
+      <div class="row">
+        <label class="field-label">リスト
+          <select id="listSelect"></select>
+        </label>
+        <span class="list-meta" id="listMeta"></span>
+        <button class="btn" id="renameListBtn" type="button" hidden>名前を変更</button>
+        <button class="btn" id="closeListBtn" type="button" hidden>検討を終える</button>
+        <span class="spacer"></span>
+        <label class="field-label">新しいリスト
+          <span class="inline">
+            <input type="text" id="newListName" maxlength="100" placeholder="例: 半導体の検討 2026-10">
+            <button class="btn" id="createListBtn" type="button">作成</button>
+          </span>
+        </label>
+      </div>
+      <form class="row rename-row" id="renameForm" autocomplete="off" hidden>
+        <label class="field-label">リストの名前
+          <input type="text" id="renameInput" maxlength="100" required>
+        </label>
+        <button class="btn" type="submit">変更する</button>
+        <button class="link" id="renameCancelBtn" type="button">やめる</button>
+      </form>
+      <p class="empty-inline" id="listEmpty">リストを選ぶか、新しいリストを作成してください。</p>
+    </section>
+
+    <!-- ==================== 購入検討銘柄(リストの中身と保存) ==================== -->
+    <section class="panel" id="listBody" hidden>
+      <h2 class="panel-title">購入検討銘柄</h2>
+      <label class="field-label">銘柄コード(カンマ区切り。手で入力・削除してもよい。銘柄グループの「リスト」でコピーしたものも貼れる)
+        <textarea id="codesInput" rows="2" spellcheck="false"></textarea>
+      </label>
+      <div class="lookup" data-target="codesInput"></div>
+      <div class="row">
+        <span class="count" id="countLabel"></span>
+        <span class="dirty" id="dirtyLabel" hidden>保存していない変更があります</span>
+        <span class="spacer"></span>
+        <button class="btn" id="saveBtn" type="button">リストを保存</button>
+        <button class="btn" id="fundBtn" type="button">ファンダメンタル参考情報表示</button>
+        <button class="btn" id="techBtn" type="button">テクニカル参考情報表示</button>
+      </div>
+      <div class="table-wrap short"><table id="memberTable"></table></div>
+      <div class="removed note" id="removedBox" hidden>
+        <div class="removed-title">外した銘柄(履歴)</div>
+        <div class="removed-grid" id="removedGrid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== b) 参考情報 ==================== -->
+    <section class="panel" id="refPane" hidden>
+      <h2 class="ref-title"><span id="refTitle">ファンダメンタル参考情報</span> <span class="h2-note" id="refNote"></span></h2>
+      <p class="sym-legend">◎ 理想 / 〇 最低ラインは満たす / × 届かない・警戒 / ⚠ 注意書きあり / - データなし。
+        1つの項目に値が複数あるときは一番悪い記号を出しています。行をクリックすると詳細が開きます。</p>
+      <div class="table-wrap"><table id="refTable"></table></div>
+      <div class="row check-bar">
+        <span class="count" id="checkCount">0 / 5 銘柄を選択</span>
+        <button class="btn primary" id="checkBtn" type="button" disabled>損失回避チェック(別タブで開く)</button>
+        <span class="unit">左の「選ぶ」で最大5銘柄。ファンダメンタルとテクニカルを切り替えても選択は残ります</span>
+      </div>
+    </section>
+  </div>
 
   <!-- ==================== 判断 ==================== -->
   <section class="pane" id="paneDecisions" hidden>
@@ -281,6 +348,8 @@
   </section>
 
 </div>
-<script src="/journal.js?v=20261221a"></script>
+<script src="/purchase.js?v=20261224a"></script>
+<script src="/codeLookup.js?v=20261021a"></script>
+<script src="/journal.js?v=20261224a"></script>
 </body>
 </html>

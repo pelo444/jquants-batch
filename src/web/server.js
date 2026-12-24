@@ -12,7 +12,7 @@
  *   4. 自分の売買・判断・メモの記録を /journal で付ける
  *      ルーティングは journalRoutes.js。約束と運用は docs/JOURNAL.md。
  *      個人の財務情報なので、127.0.0.1 以外で待ち受けるなら認証を先に入れること。
- *   5. 銘柄購入の流れ(購入検討リスト → 参考情報 → 損失回避チェック → 判断メモ)を /purchase で行う
+ *   5. 銘柄購入の流れ(購入検討リスト → 参考情報 → 損失回避チェック → 判断メモ)を売買記録の銘柄購入タブ(/journal#purchase)で行う
  *      ルーティングは purchaseRoutes.js。設計は claude/purchase_flow_design.md。
  *   6. 市場(米国3指数・日経先物・日経平均・TOPIX・投資部門別・信用残・裁定残・33業種)を /market で1枚の表で見る(直近タブ)。週次のマクロ(旧 需給3階層の第一階層)はマクロタブ
  *      データは marketQuery.js。設計は claude/market_page_design.md。
@@ -281,7 +281,7 @@ async function getMeta() {
   if (cached) return cached;
 
   const meta = await db.withConnection(async (conn) => {
-    // 33業種の一覧は銘柄購入(/purchase)と同じもの(上場中・TOKYO PRO MARKET 除く・件数付き)
+    // 33業種の一覧は銘柄購入と同じもの(上場中・TOKYO PRO MARKET 除く・件数付き)
     const [latestDate, tags, sectors] = await Promise.all([
       webQuery.fetchLatestPriceDate(conn),
       webQuery.fetchTags(conn),
@@ -1470,7 +1470,7 @@ app.post('/api/inbox/remove', express.json({ limit: '200kb' }), async (req, res,
 app.use(journalRoutes({ db, onTagsChanged: () => cache.clear() }));
 
 //==================================================================
-// 銘柄購入の流れ (/purchase)
+// 銘柄購入の流れ (/journal#purchase、/purchase/check)
 //   購入検討リスト → 参考情報 → 損失回避チェック → 判断メモ。約束は purchaseRoutes.js 冒頭、
 //   設計は claude/purchase_flow_design.md。タグ一覧は騰落率一覧と同じキャッシュ(getMeta)を使う。
 //==================================================================

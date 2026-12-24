@@ -1,18 +1,19 @@
 'use strict';
 
 /**
- * 銘柄購入の流れ(/purchase)のルーティング。server.js から app.use(purchaseRoutes({ db, getTags })) で組み込む。
+ * 銘柄購入の流れ(売買記録の銘柄購入タブと /purchase/check)のルーティング。server.js から app.use(purchaseRoutes({ db, getTags })) で組み込む。
  * 設計は claude/purchase_flow_design.md、表は ddl/29_purchase_flow.sql、クエリは purchaseQuery.js。
  *
  * 【この画面の約束】
  *   ・リストから外しても行は消さない(REMOVED_AT を入れる)。いつ入れて、いつ外したかを残すため。
+ *   ・約定の取込で購入が確認された銘柄は、自動でリストから外す(purchaseQuery.removeBought。呼ぶのは journalRoutes.js)。
  *   ・検討を終えたリストも消さない(CLOSED_AT を入れる)。
  *   ・上限は1リスト20銘柄。保存のときにサーバー側でも確かめる。
  *   ・個人の判断の記録なので、既定の 127.0.0.1 以外で待ち受けるときは認証を先に入れること。
  */
 
 const express = require('express');
-const { sendPage } = require('./basePath');
+const { BASE_PATH, sendPage } = require('./basePath');
 
 const pq = require('./purchaseQuery');
 const fq = require('./purchaseFundQuery');
@@ -134,8 +135,9 @@ module.exports = function purchaseRoutes({ db, getTags }) {
   const router = express.Router();
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
+  // 2026-12-24 売買記録のタブに移した。前の URL はそのタブへ転送する
   router.get(['/purchase', '/purchase/'], (req, res) => {
-    sendPage(res, 'purchase.html');
+    res.redirect(BASE_PATH + '/journal#purchase');
   });
   router.get(['/purchase/check', '/purchase/check/'], (req, res) => {
     sendPage(res, 'purchase-check.html');
@@ -226,13 +228,14 @@ module.exports = function purchaseRoutes({ db, getTags }) {
     if (items.length > pq.MAX_ITEMS) {
       throw new BadRequest(`1つのリストに入れられるのは${pq.MAX_ITEMS}銘柄までです(${items.length}銘柄)`);
     }
+    const known = (Array.isArray(b.knownCodes) ? b.knownCodes : []).map(vCode);
     const out = await db.withConnection(async (c) => {
       const l = await pq.fetchList(c, listId);
       if (!l) throw new NotFound(`リスト #${listId} がありません`);
       const exist = await pq.existingCodes(c, items.map((i) => i.code));
       const unknown = items.filter((i) => !exist.has(i.code)).map((i) => i.code);
       if (unknown.length) throw new BadRequest(`銘柄マスタにないコードです: ${unknown.map((s) => s.slice(0, 4)).join(', ')}`);
-      return pq.saveItems(c, listId, items);
+      return pq.saveItems(c, listId, items, known);
     });
     res.json(out);
   }));
@@ -381,6 +384,21 @@ module.exports = function purchaseRoutes({ db, getTags }) {
       return { decisionId, asOf: chk.asOf };
     });
     res.status(201).json(out);
+  }));
+
+  router.put('/api/purchase/lists/:id/name', wrap(async (req, res) => {
+    const listId = vId(req.params.id, 'リストID');
+    const name = vText((req.body || {}).name, 'リスト名', 100, { required: true });
+    const n = await db.withConnection(async (c) => {
+      try {
+        return await pq.renameList(c, listId, name);
+      } catch (e) {
+        if (e.errorNum === 1) throw new BadRequest(`同じ名前のリストがあります: ${name}`);
+        throw e;
+      }
+    });
+    if (!n) throw new NotFound(`リスト #${listId} がありません`);
+    res.json({ listId, name });
   }));
 
   router.post('/api/purchase/lists/:id/close', wrap(async (req, res) => {

@@ -12,6 +12,8 @@
  *   ・個人の財務情報なので、既定の 127.0.0.1 以外で待ち受けるときは認証を先に入れること。
  *   ・約定の取込と判断の記録のあとに、騰落率一覧用のタグ(jnl_held 等、ddl/28)を付け直す。
  *     タグの付け直しに失敗しても、取込・記録そのものは成功として返す(結果に tagSync.error を付ける)。
+ *   ・約定の取込のあとに、購入が確認された銘柄を購入検討リストから外す。失敗しても取込は成功として返す
+ *     (結果の boughtRemoved.error)。次の取込のときに、まだ外れていない分も外れる。
  */
 
 const fs = require('fs');
@@ -29,6 +31,7 @@ const {
 const todayJst = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const { ordersById, buildBuyLists } = require('./journalOrders');
 const { syncJournalTags } = require('./journalTags');
+const { removeBought } = require('./purchaseQuery');
 const capital = require('../capital');
 
 const WORK_DIR = process.env.JQB_JOURNAL_WORK_DIR || path.resolve(__dirname, '../../../journal_work');
@@ -208,6 +211,17 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
     }
   }
 
+  /** 購入が確認された銘柄を購入検討リストから外す。失敗しても呼び出し元の処理は止めない */
+  async function removeBoughtSafe(c) {
+    try {
+      return { rows: await removeBought(c) };
+    } catch (e) {
+      console.error('購入検討リストの更新に失敗:', e.message);
+      await c.rollback().catch(() => {});
+      return { rows: [], error: e.message };
+    }
+  }
+
   /** 約定を読んで保有と実現損益を計算する。code を渡すとその銘柄だけ */
   async function loadBook(c, { code = null } = {}) {
     const trades = await jq.fetchTrades(c, { code });
@@ -288,15 +302,19 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       throw new BadRequest(`解釈できない行が${parsed.errors.length}行あります。プレビューで確認してください`);
     }
     let tagSync = null;
+    let boughtRemoved = null;
     const r = await db.withConnection(async (c) => {
       const out = await jq.importTrades(c, {
         source: 'RAKUTEN_JP_STOCK', fileName, sha256, encoding: parsed.encoding, trades: parsed.trades, commit,
       });
-      if (commit) tagSync = await syncTagsSafe(c);
+      if (commit) {
+        tagSync = await syncTagsSafe(c);
+        boughtRemoved = await removeBoughtSafe(c);
+      }
       return out;
     });
     res.json({
-      committed: commit, batchId: r.batchId, encoding: parsed.encoding, tagSync,
+      committed: commit, batchId: r.batchId, encoding: parsed.encoding, tagSync, boughtRemoved,
       headers: parsed.headers, unknownHeaders: parsed.unknownHeaders,
       total: r.total, inserted: r.inserted, duplicate: r.duplicate, errors: parsed.errors,
       rows: parsed.trades.slice(0, 2000).map((t) => ({

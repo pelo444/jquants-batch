@@ -1,5 +1,7 @@
 /*
- * 銘柄購入(/purchase)の画面。ライブラリ非依存。
+ * 売買記録(/journal)の「銘柄購入」タブ。ライブラリ非依存。
+ * journal.js がタブを初めて開いたときに PurchasePane.load() を、約定の取込で購入済みの銘柄が
+ * リストから外れたときに PurchasePane.onBought() を呼ぶ。
  * API は src/web/purchaseRoutes.js、表は ddl/29_purchase_flow.sql、設計は claude/purchase_flow_design.md。
  *
  * 状態の持ち方:
@@ -57,14 +59,13 @@
     return data;
   }
 
-  var flashTimer = null;
   function flash(msg, isError) {
     var el = $('flash');
     el.textContent = msg;
     el.className = 'flash' + (isError ? ' error' : '');
     el.hidden = false;
-    clearTimeout(flashTimer);
-    flashTimer = setTimeout(function () { el.hidden = true; }, isError ? 9000 : 4000);
+    clearTimeout(el.hideTimer);   // 表示欄は journal.js と共用
+    el.hideTimer = setTimeout(function () { el.hidden = true; }, isError ? 9000 : 4000);
   }
 
   /** 4桁(5桁)に揃える。不正なら null */
@@ -89,11 +90,11 @@
     try {
       meta = await api('GET', BASE_PATH + '/api/purchase/meta');
     } catch (e) {
-      $('dataMeta').textContent = '接続エラー';
+      $('purchaseMeta').textContent = '接続エラー';
       flash('初期情報を取得できませんでした: ' + e.message, true);
       return;
     }
-    $('dataMeta').textContent = '株価の最新日 ' + (meta.latestDate || '—');
+    $('purchaseMeta').textContent = '株価の最新日 ' + (meta.latestDate || '—');
     renderListSelect(meta.lists);
     loadAvoid();
     // 前回開いていたリストを開き直す
@@ -173,7 +174,7 @@
     try {
       var l = await api('GET', BASE_PATH + '/api/purchase/lists/' + listId);
       // 別のリストに切り替えたら、前のリストの参考情報は消す
-      if (!currentList || currentList.listId !== l.listId) { $('refPane').hidden = true; checkSel = []; }
+      if (!currentList || currentList.listId !== l.listId) { $('refPane').hidden = true; checkSel = []; showRename(false); }
       currentList = l;
       items = l.items.map(function (i) { return { code: i.code, from: i.from, detail: i.detail, addedAt: i.addedAt }; });
       savedCodes = items.map(function (i) { return i.code; });
@@ -190,6 +191,7 @@
     $('listBody').hidden = !has;
     $('listEmpty').hidden = has;
     $('closeListBtn').hidden = !has;
+    $('renameListBtn').hidden = !has;
     if (!has) { $('listMeta').textContent = ''; return; }
 
     $('listMeta').textContent = '作成 ' + currentList.createdAt + (currentList.closedAt ? ' / 終了 ' + currentList.closedAt : '');
@@ -272,6 +274,7 @@
     try {
       var out = await api('PUT', BASE_PATH + '/api/purchase/lists/' + currentList.listId + '/items', {
         items: items.map(function (i) { return { code: i.code, from: i.from, detail: i.detail }; }),
+        knownCodes: savedCodes,
       });
       await openList(currentList.listId);
       await reloadLists(currentList.listId);
@@ -298,6 +301,56 @@
     } catch (e) {
       flash('作成できませんでした: ' + e.message, true);
     }
+  }
+
+  //------------------------------------------------------------------ リストの名前
+  function showRename(on) {
+    $('renameForm').hidden = !on;
+    if (!on) return;
+    $('renameInput').value = currentList.name;
+    $('renameInput').focus();
+    $('renameInput').select();
+  }
+
+  async function renameList(ev) {
+    ev.preventDefault();
+    if (!currentList) return;
+    var listId = currentList.listId;
+    var name = $('renameInput').value.trim();
+    if (!name) { flash('リスト名を入れてください', true); return; }
+    if (name === currentList.name) { showRename(false); return; }
+    try {
+      await api('PUT', BASE_PATH + '/api/purchase/lists/' + listId + '/name', { name: name });
+      if (currentList && currentList.listId === listId) currentList.name = name;
+      showRename(false);
+      flash('リストの名前を「' + name + '」に変えました');
+      document.dispatchEvent(new CustomEvent('purchase-list-renamed'));   // 判断タブの表が取り直す
+      await reloadLists();
+    } catch (e) {
+      flash('名前を変更できませんでした: ' + e.message, true);
+    }
+  }
+
+  /**
+   * 約定の取込で購入が確認され、サーバー側でリストから外れた銘柄を画面にも反映する。
+   * 保存していない変更があるときは、読み直さずに外れた銘柄だけを除く(編集中の内容を消さないため)。
+   */
+  async function onBought(rows) {
+    if (!meta || !rows.length) return;
+    if (currentList) {
+      var gone = rows.filter(function (r) { return r.listId === currentList.listId; }).map(function (r) { return r.code; });
+      if (gone.length) {
+        var keep = function (c) { return gone.indexOf(c) < 0; };
+        var dirty = isDirty();
+        items = items.filter(function (i) { return keep(i.code); });
+        savedCodes = savedCodes.filter(keep);
+        checkSel = [];
+        $('refPane').hidden = true;
+        renderList();
+        if (!dirty) await openList(currentList.listId);
+      }
+    }
+    try { await reloadLists(); } catch (e) { flash('リストを読み直せませんでした: ' + e.message, true); }
   }
 
   async function toggleClose() {
@@ -614,6 +667,7 @@
       prevSel = v;
       if (!v) {
         currentList = null; items = []; savedCodes = [];
+        showRename(false);
         try { localStorage.removeItem('jqb-purchase-list'); } catch (e) { /* noop */ }
         renderList();
         return;
@@ -623,6 +677,9 @@
     $('createListBtn').addEventListener('click', createList);
     $('newListName').addEventListener('keydown', function (e) { if (e.key === 'Enter') createList(); });
     $('closeListBtn').addEventListener('click', toggleClose);
+    $('renameListBtn').addEventListener('click', function () { showRename($('renameForm').hidden); });
+    $('renameForm').addEventListener('submit', renameList);
+    $('renameCancelBtn').addEventListener('click', function () { showRename(false); });
     $('codesInput').addEventListener('change', applyCodesInput);
     $('saveBtn').addEventListener('click', saveList);
     window.addEventListener('beforeunload', function (e) {
@@ -630,6 +687,5 @@
     });
   }
 
-
-  init();
+  window.PurchasePane = { load: init, onBought: onBought };
 })();
