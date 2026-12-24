@@ -233,6 +233,9 @@ tbody tr.selected { background: var(--sel-wash); }
 td.code { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 /* 銘柄コードから株予報Proのアナリスト予想を開くリンク */
 a.ifis, .daily-wrap a.ifis { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
+/* 銘柄名から個別チャートへのリンク。文字色は変えず、下線で示す(隣のコードのリンクと並んでも色が増えないように) */
+a.chart-link { color: inherit; text-decoration: underline; text-decoration-color: var(--baseline); text-underline-offset: 3px; }
+a.chart-link:hover { color: var(--link); text-decoration-color: currentColor; }
 td.name { font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 td.dim { color: var(--muted); }
 .pct.up { color: var(--good); }

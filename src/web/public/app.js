@@ -45,6 +45,11 @@
     return '<td class="code"><a class="ifis" href="' + esc('https://kabuyoho.jp/reportAnalyst?bcode=' + encodeURIComponent(c)) +
       '" target="_blank" rel="noopener noreferrer" title="株予報Proのアナリスト予想を開く">' + esc(c) + '</a></td>';
   }
+  /** 銘柄名のセル。押すとその銘柄の個別チャートを開く。一覧の結果を残すため別のタブで開き、次からは同じタブを使い回す */
+  function nameCell(r, badge) {
+    return '<td class="name" title="' + esc(r.name) + '"><a class="chart-link" href="' +
+      esc(BASE_PATH + '/stockchart?code=' + encodeURIComponent(short(r.code))) + '" target="stockchart">' + esc(r.name) + '</a>' + badge + '</td>';
+  }
 
   function isoToday() { return new Date().toISOString().slice(0, 10); }
 
@@ -530,7 +535,7 @@
       var hi = r.ratio !== null && r.ratio !== undefined && th > 0 && r.ratio >= th;
       return '<tr data-code="' + esc(r.code) + '">' +
         codeCell(r.code) +
-        '<td class="name" title="' + esc(r.name) + '">' + esc(r.name) + splitBadge + '</td>' +
+        nameCell(r, splitBadge) +
         '<td class="num-col">' + fmtNum(r.volume, 0) + '</td>' +
         '<td class="num-col">' + fmtNum(r.avgVolume, 0) + '</td>' +
         '<td class="num-col dim" title="' + esc((r.baseDays || 0) + '営業日の平均') + '">' + fmtNum(r.baseAvg, 0) + '</td>' +
@@ -612,7 +617,7 @@
       return '<tr data-code="' + esc(r.code) + '"' + (selected.has(r.code) ? ' class="selected"' : '') + '>' +
         '<td class="c-sel"><input type="checkbox" class="rowcb"' + (selected.has(r.code) ? ' checked' : '') + '></td>' +
         codeCell(r.code) +
-        '<td class="name" title="' + esc(r.name) + '">' + esc(r.name) + splitBadge + '</td>' +
+        nameCell(r, splitBadge) +
         '<td class="num-col pct ' + pc + '">' + fmtPct(r.changePct) + '</td>' +
         '<td class="bar-cell">' + bar + '</td>' +
         '<td class="num-col">' + fmtNum(r.p1, 1) + '</td>' +

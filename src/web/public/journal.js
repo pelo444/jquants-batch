@@ -778,7 +778,7 @@
       }).concat((decisionTrades[c] || []).map(function (t) { return { d: t.d, k: 0, id: 0, h: tradeRow(t) }; }));
       list.sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : b.k - a.k || b.id - a.id; });
       return '<section class="dsect" data-key="c' + esc(c) + '"><div class="dtitle"><h3>' + esc(g.name || short(c)) + '</h3>' +
-        '<a class="dcode" href="' + BASE_PATH + '/stockchart?code=' + encodeURIComponent(short(c)) + '" title="個別チャートを開く">' + esc(short(c)) + '</a>' +
+        '<a class="dcode" href="' + BASE_PATH + '/stockchart?code=' + encodeURIComponent(short(c)) + '" target="stockchart" title="個別チャートを開く">' + esc(short(c)) + '</a>' +
         '<span class="spacer"></span>' + heldHtml(decisionPnl[c]) + '</div>' + list.map(function (x) { return x.h; }).join('') + '</section>';
     }).join('');
   }
