@@ -584,7 +584,7 @@
     var id = $('buyListSel').value;
     var l = buyLists.filter(function (x) { return String(x.listId) === id; })[0];
     $('buyListWrap').hidden = !l;
-    if (!l) { setStatus('buyListStatus', '購入検討リストから記録した判断はまだありません'); return; }
+    if (!l) { setStatus('buyListStatus', '購入検討リストから記録した判断で、まだ買っていないものはありません'); return; }
     $('buyListTable').innerHTML = '<thead><tr><th>コード</th><th>銘柄</th><th>行動</th><th class="num-col">株数</th>' +
       '<th class="num-col">買値</th><th class="num-col">買う額</th><th class="num-col">損切り価格</th><th>理由・条件</th><th>判断</th></tr></thead><tbody>' +
       l.rows.map(function (r) {
@@ -1301,6 +1301,7 @@
         loadImports();
         loaded.positions = false;
         showBoughtRemoved(r.boughtRemoved);
+        if (loaded.decisions) loadBuyLists();   // 購入済みの銘柄が表から消える
         return;
       }
       renderImportPreview(r);

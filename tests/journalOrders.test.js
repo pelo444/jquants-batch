@@ -36,4 +36,20 @@ assert.strictEqual(r[0].totalYen, 43000 + 6607.5);
 assert.strictEqual(r[0].unknownYen, 1);
 assert.strictEqual(ownConditions('株価: 買値 2,203円 から −8%(2,026円)で全部売る\n株価以外: \n時間: '), null);
 assert.strictEqual(ownConditions('株価: 買値 2,203円 から −8%(2,026円)で全部売る\n株価以外: 下方修正で全部売る\n時間: '), '株価以外: 下方修正で全部売る');
+
+// 判断のあとに購入が確認された銘柄は出さない
+const bl = (dd, buys) => buildBuyLists({ lists: [{ listId: 7, name: 'L', closed: false }], members: [], decisions: dd, buys })
+  .flatMap((l) => l.rows.map((x) => x.decisionId));
+const at = (h) => `2026-12-21 ${h}:00:00`;
+const B = (o) => D({ listId: 7, createdAt: at('10'), ...o });
+const T = (code, tradeDate, createdAt) => ({ code, tradeDate, createdAt });
+assert.deepStrictEqual(bl([B({ decisionId: 1, code: 'A' }), B({ decisionId: 2, code: 'B' })], [T('A', '2026-12-22', '2026-12-23 14:00:00')]), [2]);
+assert.deepStrictEqual(bl([B({ decisionId: 1, code: 'A' })], [T('A', '2026-12-20', '2026-12-23 14:00:00')]), [1]);   // 判断より前の買い
+assert.deepStrictEqual(bl([B({ decisionId: 1, code: 'A' })], [T('A', '2026-12-21', at('09'))]), []);                    // 同じ日に買ったあとで書いた新規買い
+assert.deepStrictEqual(bl([B({ decisionId: 1, code: 'A', action: 'ADD' })], [T('A', '2026-12-21', at('09'))]), [1]);    // 買ったあとの買い増しの判断
+assert.deepStrictEqual(bl([B({ decisionId: 1, code: 'A' }),
+  D({ decisionId: 2, code: 'A', supersedesId: 1, decisionDate: '2026-12-24', createdAt: '2026-12-24 10:00:00' })],
+[T('A', '2026-12-22', '2026-12-23 14:00:00')]), []);                                                                  // 買ったあとの訂正
+assert.deepStrictEqual(bl([B({ decisionId: 1, code: 'A' }), B({ decisionId: 2, code: 'A', action: 'ADD', decisionDate: '2026-12-24' })],
+  [T('A', '2026-12-22', '2026-12-23 14:00:00')]), [2]);
 console.log('journalOrders: OK');

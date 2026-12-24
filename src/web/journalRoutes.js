@@ -424,7 +424,8 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
   router.get('/api/journal/buy-lists', wrap(async (req, res) => {
     const lists = await db.withConnection(async (c) => {
       const decisions = await jq.fetchOrderSources(c);
-      return buildBuyLists({ ...(await jq.fetchCandidateLists(c)), decisions });
+      const buys = await jq.fetchBuys(c);
+      return buildBuyLists({ ...(await jq.fetchCandidateLists(c)), decisions, buys });
     });
     res.json({ lists });
   }));

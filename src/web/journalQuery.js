@@ -435,7 +435,8 @@ async function fetchDecisions(conn, { limit = 200, code = null, latestAction = n
  */
 async function fetchOrderSources(conn) {
   const d = await conn.execute(
-    `SELECT d.decision_id, TO_CHAR(d.decision_date,'YYYY-MM-DD') AS decision_date, d.code, m.co_name, d.action,
+    `SELECT d.decision_id, TO_CHAR(d.decision_date,'YYYY-MM-DD') AS decision_date,
+            TO_CHAR(d.created_at,'YYYY-MM-DD HH24:MI:SS') AS created_at, d.code, m.co_name, d.action,
             d.reason_text, d.invalidation, d.planned_stop_pct, d.size_note, d.supersedes_id, s.list_id,
             JSON_VALUE(s.payload, '$.check.buy' RETURNING NUMBER) AS snap_buy,
             JSON_VALUE(s.payload, '$.check.shares' RETURNING NUMBER) AS snap_shares
@@ -444,11 +445,20 @@ async function fetchOrderSources(conn) {
      LEFT JOIN equity_master m ON m.code = d.code
      ORDER BY d.decision_id`, {}, OBJ);
   return d.rows.map((x) => ({
-    decisionId: x.DECISION_ID, decisionDate: x.DECISION_DATE, code: x.CODE, name: x.CO_NAME, action: x.ACTION,
+    decisionId: x.DECISION_ID, decisionDate: x.DECISION_DATE, createdAt: x.CREATED_AT,
+    code: x.CODE, name: x.CO_NAME, action: x.ACTION,
     reasonText: x.REASON_TEXT, invalidation: x.INVALIDATION, plannedStopPct: x.PLANNED_STOP_PCT,
     sizeNote: x.SIZE_NOTE, supersedesId: x.SUPERSEDES_ID,
     listId: x.LIST_ID, snapBuy: x.SNAP_BUY, snapShares: x.SNAP_SHARES,
   }));
+}
+
+/** 購入の約定(現物の買付・信用の新規買い)。判断のあとに買ったかを見るのに使う */
+async function fetchBuys(conn) {
+  const r = await conn.execute(
+    `SELECT code, TO_CHAR(trade_date,'YYYY-MM-DD') AS trade_date, TO_CHAR(created_at,'YYYY-MM-DD HH24:MI:SS') AS created_at
+     FROM jnl_trade WHERE side = 'B' AND position_effect = 'OPEN'`, {}, OBJ);
+  return r.rows.map((x) => ({ code: x.CODE, tradeDate: x.TRADE_DATE, createdAt: x.CREATED_AT }));
 }
 
 /** 購入検討リストと、入れた・外した日付つきの中身 */
@@ -760,7 +770,7 @@ async function noteExists(conn, id) {
 module.exports = {
   ACTIONS, REASONS, SOURCES, VERDICTS, ASSIGNEES, Q_STATUSES,
   importTrades, fetchImportBatches, fetchTrades, fetchSplits, fetchQuotes, fetchVolatility, fetchBizDays, lookupCode, fetchRecordCounts, fetchCodeOptions,
-  insertDecision, insertReview, fetchDecisions, decisionExists, fetchDecisionSnapshot, fetchOrderSources, fetchCandidateLists,
+  insertDecision, insertReview, fetchDecisions, decisionExists, fetchDecisionSnapshot, fetchOrderSources, fetchBuys, fetchCandidateLists,
   insertNote, updateNote, deleteNote, deleteImage, fetchNotes, fetchImage, updateTranscription, exportUntranscribed,
   upsertSnapshot, deleteSnapshot, fetchSnapshots,
   fetchQuestions, fetchQuestionLinks, insertQuestion, updateQuestion, questionExists, noteExists,

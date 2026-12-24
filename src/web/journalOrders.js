@@ -95,13 +95,38 @@ function ordersById(decisions) {
   return out;
 }
 
+/** 訂正のもとになった最初の判断(訂正した日ではなく、最初に判断した日で購入済みかを見るため) */
+function rootOf(d, byId) {
+  const seen = new Set();
+  let x = d;
+  while (x.supersedesId && byId.has(x.supersedesId) && !seen.has(x.decisionId)) {
+    seen.add(x.decisionId);
+    x = byId.get(x.supersedesId);
+  }
+  return x;
+}
+
+/**
+ * その判断のあとに、約定で購入が確認されているか。
+ * 約定日が判断した日と同じときは、新規買いなら購入済みとする。買い増し・見送りは、判断より後に取り込まれた約定だけを数える
+ * (同じ日に買ったあとで書いた、次の買い増しの判断を消さないため)。
+ */
+function isBought(d, byId, buysByCode) {
+  const root = rootOf(d, byId);
+  return (buysByCode.get(d.code) || []).some((b) => b.tradeDate > root.decisionDate ||
+    (b.tradeDate === root.decisionDate && (d.action === 'BUY' || b.createdAt > root.createdAt)));
+}
+
 /**
  * 購入検討リストごとに、銘柄1つにつき一番新しい判断を1行にする。訂正された元の判断は出さない。
  * リストとの結び付きは、損失回避チェックから記録したときのリスト。手で書いた判断は、
  * リストに入っている間に書いた 新規買い・買い増し・見送り を、そのリストのものとして扱う。
+ * 判断のあとに購入が確認された銘柄は出さない(注文が済んでいるため)。出す銘柄が無くなったリストも出さない。
  * リストは最後に判断を書いた順(新しいものが先)、銘柄はリストに入れた順。
  */
-function buildBuyLists({ lists, members, decisions }) {
+function buildBuyLists({ lists, members, decisions, buys = [] }) {
+  const buysByCode = new Map();
+  buys.forEach((b) => { if (!buysByCode.has(b.code)) buysByCode.set(b.code, []); buysByCode.get(b.code).push(b); });
   const byId = new Map(decisions.map((d) => [d.decisionId, d]));
   const orders = ordersById(decisions);
   const replaced = new Set(decisions.map((d) => d.supersedesId).filter(Boolean));
@@ -123,6 +148,7 @@ function buildBuyLists({ lists, members, decisions }) {
       if (!cur || d.decisionDate > cur.decisionDate ||
         (d.decisionDate === cur.decisionDate && d.decisionId > cur.decisionId)) newest.set(d.code, d);
     }
+    newest.forEach((d, code) => { if (isBought(d, byId, buysByCode)) newest.delete(code); });
     if (!newest.size) continue;
     const at = (c) => (pos.has(c) ? pos.get(c) : Infinity);
     const rows = Array.from(newest.values())
