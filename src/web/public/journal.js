@@ -1287,6 +1287,7 @@
   var qView = 'question';
   try { if (localStorage.getItem('journal.questionView') === 'date') qView = 'date'; } catch (e) { /* noop */ }
   var qDetails = {};             // 取ってきた「条件と表」 logId → 文
+  var qNavOpen = {};             // 目次で開いているカテゴリー。最初はすべて閉じておく
   var qOpen = {};                // 「条件と表」を開いている logId
 
   async function loadQuestions() {
@@ -1343,20 +1344,21 @@
     });
   }
 
-  function qStatusHtml(st) { return '<span class="qstatus ' + st + '">' + esc(LABELS.qstatus[st]) + '</span>'; }
+  /** 状態の札。未着手は、結果の行(グレーの背景)が無いことで分かるので出さない */
+  function qStatusHtml(st) { return st === 'OPEN' ? '' : '<span class="qstatus ' + st + '">' + esc(LABELS.qstatus[st]) + '</span>'; }
 
   /** コメント・結果の1件。byDate では日付の欄の代わりに、調べたいことを見出しに出す */
   function logHtml(l, q, byDate) {
     var open = qOpen[l.logId];
     return '<div class="dentry qlog' + (byDate ? ' bydate' : '') + (l.kind === 'RESULT' ? ' result' : '') + '" data-log="' + l.logId + '">' +
-      (byDate ? '' : '<div class="dday">' + esc(yearOf(l.logDate)) + '<b>' + esc(mdOf(l.logDate)) + '</b>(' + wdOf(l.logDate) + ')<span class="qno">' + esc(l.no) + '</span></div>') +
+      (byDate ? '' : '<div class="dday">' + esc(yearOf(l.logDate)) + '<b>' + esc(mdOf(l.logDate)) + '</b>(' + wdOf(l.logDate) + ')<span class="qno" title="' + esc(l.no) + '">#' + l.logNo + '</span></div>') +
       '<div>' + (byDate ? '<h4><span class="dcode">' + esc(l.no) + '</span> <button class="dname" type="button" data-q-show="' + q.questionId + '">' + esc(q.question) + '</button></h4>' : '') +
-      '<div class="diary">' + (l.kind === 'RESULT' ? '<span class="dact">結果</span>' : '') + esc(l.body) + '</div>' +
-      '<div class="qmeta">' + qStatusHtml(l.status) +
+      '<div class="diary">' + esc(l.body) + '</div>' +
+      '<div class="qmeta">' + (l.status === 'DONE' ? '' : qStatusHtml(l.status)) +
       (l.hasDetail ? '<button class="link" type="button" data-q-detail="' + l.logId + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + (open ? '閉じる' : '条件と表') + '</button>' : '') +
       (l.ref ? '<span class="qref">' + refHtml(l.ref) + '</span>' : '') + '</div>' +
       '<div class="qdetail"' + (open ? '' : ' hidden') + '>' + (open && qDetails[l.logId] ? mdHtml(qDetails[l.logId]) : '') + '</div><div class="qslot"></div></div>' +
-      '<button class="link dmore" type="button" data-q-editlog="' + l.logId + '">直す</button></div>';
+      (byDate ? '' : '<button class="link qedit dmore" type="button" data-q-editlog="' + l.logId + '">編集</button>') + '</div>';
   }
 
   function renderQuestions() {
@@ -1378,8 +1380,9 @@
         var list = rows.filter(function (q) { return q.categoryNo === c.categoryNo; });
         // 絞り込んでいないときだけ、まだ何も入っていないカテゴリーも見せる
         if (!list.length && rows.length !== qData.questions.length) return;
-        nav += '<div class="qnav-cat">' + c.categoryNo + ' ' + esc(c.name) + '</div>';
-        h += '<div class="qcat"><h2>' + c.categoryNo + ' ' + esc(c.name) + '</h2><button class="link" type="button" data-q-rename="' + c.categoryNo + '">名前を変える</button></div>';
+        nav += '<button type="button" class="qnav-cat" data-qnav="' + c.categoryNo + '" aria-expanded="' + (qNavOpen[c.categoryNo] ? 'true' : 'false') + '">' +
+          '<span>' + c.categoryNo + ' ' + esc(c.name) + '</span><small>' + list.length + '</small></button><div class="qnav-items"' + (qNavOpen[c.categoryNo] ? '' : ' hidden') + '>';
+        h += '<div class="qcat"><h2>' + c.categoryNo + ' ' + esc(c.name) + '</h2></div>';
         list.forEach(function (q) {
           nav += '<button type="button" data-qjump="q' + q.questionId + '"><small>' + esc(q.no) + '</small><span>' + esc(q.question) + '</span></button>';
           var sub = [];
@@ -1389,13 +1392,14 @@
           if (q.noteId) sub.push('メモ #' + q.noteId + ' から');
           if (q.assignee === 'CLAUDE' && (q.status === 'OPEN' || q.status === 'DOING')) sub.push('担当 Claude');
           h += '<section class="dsect" id="q' + q.questionId + '" data-qid="' + q.questionId + '"><div class="dtitle"><span class="dcode">' + esc(q.no) + '</span>' +
-            '<h3>' + esc(q.question) + '</h3>' + qStatusHtml(q.status) + (sub.length ? '<span>' + sub.join(' ・ ') + '</span>' : '') + '</div>' +
-            '<div class="dactions"><button class="link" type="button" data-q-write="' + q.questionId + '">コメントを書く</button>' +
-            '<button class="link" type="button" data-q-edit="' + q.questionId + '">調べたいことを直す</button></div><div class="qslot"></div>' +
+            '<h3>' + esc(q.question) + '</h3>' + qStatusHtml(q.status) + (sub.length ? '<span>' + sub.join(' ・ ') + '</span>' : '') +
+            '<span class="qacts"><button class="link qedit" type="button" data-q-write="' + q.questionId + '">追加</button>' +
+            '<button class="link qedit" type="button" data-q-edit="' + q.questionId + '">編集</button></span></div><div class="qslot"></div>' +
             q.logs.slice().reverse().map(function (l) { return logHtml(l, q, false); }).join('') + '</section>';
         });
+        nav += '</div>';
       });
-      h += '<div class="qcat-add"><button class="link" type="button" data-q-addcat>カテゴリーを足す</button></div>';
+      h += '<div class="qcat-edit"><button class="link qedit" type="button" data-q-cats>カテゴリーの編集</button><div class="qslot"></div></div>';
     }
     $('qNav').innerHTML = nav;
     $('questionList').innerHTML = h || '<p class="empty">該当する調べたいことはありません。</p>';
@@ -1488,12 +1492,20 @@
 
   /** 小さい入力欄を開く。同じ欄をもう一度押すと閉じる。save(値) が成功したら一覧を取り直す */
   function openQForm(slot, key, html, save) {
-    if (slot.dataset.form === key) { slot.innerHTML = ''; slot.dataset.form = ''; return; }
+    var sec = slot.parentNode.classList.contains('dsect') ? slot.parentNode : null;   // 見出しの下の欄のとき
+    function close() {
+      slot.innerHTML = '';
+      slot.dataset.form = '';
+      if (sec) sec.classList.remove('editing');
+    }
+    if (slot.dataset.form === key) { close(); return; }
     slot.dataset.form = key;
+    // 見出しの「編集」を開いている間だけ、その調べたいことのコメントにも「編集」を出す(CSS の .editing)
+    if (sec) sec.classList.toggle('editing', key === 'question');
     slot.innerHTML = '<form class="form qform" autocomplete="off">' + html + '<div class="submit-row"><button class="btn primary" type="submit">保存</button>' +
       '<button class="link" type="button" data-q-cancel>やめる</button><span class="status"></span></div></form>';
     var form = slot.querySelector('form');
-    form.querySelector('[data-q-cancel]').onclick = function () { slot.innerHTML = ''; slot.dataset.form = ''; };
+    form.querySelector('[data-q-cancel]').onclick = close;
     form.addEventListener('submit', async function (ev) {
       ev.preventDefault();
       var st = form.querySelector('.status');
@@ -1505,6 +1517,8 @@
       } catch (e) { st.textContent = e.message; st.className = 'status error'; }
     });
     (form.querySelector('textarea') || form.querySelector('input')).focus({ preventScroll: true });
+    // 見出しは画面の上に残るので、下のほうを読んでいるときに押すと欄が見出しの裏に開く。そのときは欄まで戻す
+    if (sec && slot.getBoundingClientRect().top < sec.querySelector('.dtitle').getBoundingClientRect().bottom - 1) sec.scrollIntoView({ block: 'start' });
   }
   function options(values, labels, cur) {
     return values.map(function (v) { return '<option value="' + v + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(labels[v]) + '</option>'; }).join('');
@@ -1544,15 +1558,22 @@
       });
   }
 
-  async function saveCategory(no) {
-    var cur = no ? qData.categories.filter(function (c) { return c.categoryNo === no; })[0] : null;
-    var name = window.prompt(cur ? 'カテゴリー ' + no + ' の名前' : '足すカテゴリーの名前', cur ? cur.name : '');
-    if (!name || !name.trim() || (cur && name.trim() === cur.name)) return;
-    try {
-      if (cur) await api('PUT', BASE_PATH + '/api/journal/question-categories/' + no, { name: name });
-      else flash('カテゴリー ' + (await api('POST', BASE_PATH + '/api/journal/question-categories', { name: name })).categoryNo + ' を足しました');
-      loadQuestions();
-    } catch (e) { flash(e.message, true); }
+  /** カテゴリーの名前の変更と追加を、1つの欄でまとめて行う */
+  function openCategoryForm(btn) {
+    openQForm(btn.closest('.qcat-edit').querySelector('.qslot'), 'category', qData.categories.map(function (c) {
+      return '<label>' + c.categoryNo + '<input type="text" name="c' + c.categoryNo + '" value="' + esc(c.name) + '" maxlength="100" required></label>';
+    }).join('') + '<label>足すカテゴリー<input type="text" name="add" maxlength="100"></label>', async function (d) {
+      var url = BASE_PATH + '/api/journal/question-categories';
+      var msg = [];
+      for (var i = 0; i < qData.categories.length; i++) {
+        var c = qData.categories[i], name = d['c' + c.categoryNo].trim();
+        if (name === c.name) continue;
+        await api('PUT', url + '/' + c.categoryNo, { name: name });
+        msg.push('カテゴリー ' + c.categoryNo + ' の名前を変えました');
+      }
+      if (d.add.trim()) msg.push('カテゴリー ' + (await api('POST', url, { name: d.add })).categoryNo + ' を足しました');
+      return msg.join('。') || '変更はありません';
+    });
   }
 
   //================================================================== 取込
@@ -1828,6 +1849,13 @@
       showTab('questions');
       return;
     }
+    if ((el = t.closest('[data-qnav]'))) {
+      var on = !qNavOpen[el.dataset.qnav];
+      qNavOpen[el.dataset.qnav] = on;
+      el.setAttribute('aria-expanded', String(on));
+      el.nextElementSibling.hidden = !on;
+      return;
+    }
     if ((el = t.closest('[data-qjump]'))) { $(el.dataset.qjump).scrollIntoView({ block: 'start' }); return; }
     if ((el = t.closest('#qView [data-qview]'))) { setQView(el.dataset.qview); return; }
     if ((el = t.closest('[data-q-detail]'))) { toggleQDetail(el, Number(el.dataset.qDetail)); return; }
@@ -1841,8 +1869,7 @@
       if (par) showQuestion(par.questionId);
       return;
     }
-    if ((el = t.closest('[data-q-rename]'))) { saveCategory(Number(el.dataset.qRename)); return; }
-    if (t.closest('[data-q-addcat]')) { saveCategory(null); return; }
+    if ((el = t.closest('[data-q-cats]'))) { openCategoryForm(el); return; }
     if ((el = t.closest('[data-unpick]'))) { pendingImages.splice(Number(el.dataset.unpick), 1); renderThumbs(); return; }
     if ((el = t.closest('[data-edit-note]'))) { startEditNote(Number(el.dataset.editNote)); return; }
     if ((el = t.closest('[data-del-note]'))) {

@@ -314,12 +314,21 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
 .qbox p { margin: 0; }
 .qcat { display: flex; align-items: baseline; gap: 12px; padding-top: 22px; font-size: 12px; }
 .qcat h2 { margin: 0; font-size: 18px; }
-.qcat-add { padding-top: 12px; font-size: 12px; }
-.qnav-cat { padding: 12px 6px 4px; font-size: 12px; color: var(--text-secondary); }
+.qcat-edit { padding-top: 12px; font-size: 12px; }
+/* 見出しの右端の「追加」「編集」 */
+.qacts { display: flex; gap: 12px; margin-left: auto; font-size: 12px; }
+/* コメントの「編集」は、見出しの「編集」を開いている間だけ出す */
+.qlog .dmore { visibility: hidden; }
+.editing .qlog .dmore { visibility: visible; }
+.qlog.bydate { grid-template-columns: minmax(0, 1fr); }
+.diary-nav .qnav-cat::before { content: "▸"; color: var(--muted); }
+.diary-nav .qnav-cat[aria-expanded="true"]::before { content: "▾"; }
+.qnav-items button { padding-left: calc(6px + 1em); }
 .diary-nav button small:first-child { flex: 0 0 34px; }
 .qlog { padding: 10px 10px 8px; margin: 6px -10px 0; border-radius: 6px; }
 .qlog.result { background: var(--open-wash); }
-.qno { display: block; color: var(--link); }
+.qno { display: block; color: var(--muted); }
+.link.qedit { color: var(--muted); }
 .qmeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
 .qref { overflow-wrap: anywhere; }
 .qref a { color: var(--link); }
@@ -339,7 +348,7 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
   .dentry, .dentry.bydate { grid-template-columns: minmax(0, 1fr) auto; }
   .dentry .dday { grid-column: 1 / -1; }
 }
-/* 狭い幅では、日付と「直す」を1行目に並べ、本文と表は幅いっぱいに使う */
+/* 狭い幅では、日付と「編集」を1行目に並べ、本文と表は幅いっぱいに使う */
 @media (max-width: 720px) {
   .qlog:not(.bydate) .dday { grid-column: 1; }
   .qlog:not(.bydate) .dmore { grid-column: 2; grid-row: 1; }
