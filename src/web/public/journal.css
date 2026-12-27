@@ -313,7 +313,13 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
 .qbox[open] > summary { margin-bottom: 10px; }
 .qbox p { margin: 0; }
 .qcat { display: flex; align-items: baseline; gap: 12px; padding-top: 22px; font-size: 12px; }
-.qcat h2 { margin: 0; font-size: 18px; }
+.qcat h2 { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 18px; line-height: 1.3; }
+/* カテゴリーの番号。うすい辛子色の四角 */
+.qcat-no {
+  flex: none; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 6px;
+  font-size: 16px; line-height: 28px; text-align: center; font-variant-numeric: tabular-nums;
+  background: var(--sel-wash); color: var(--warning-ink);
+}
 .qcat-edit { padding-top: 12px; font-size: 12px; }
 /* 見出しの右端の「追加」「編集」 */
 .qacts { display: flex; gap: 12px; margin-left: auto; font-size: 12px; }

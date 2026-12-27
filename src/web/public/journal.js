@@ -1382,7 +1382,7 @@
         if (!list.length && rows.length !== qData.questions.length) return;
         nav += '<button type="button" class="qnav-cat" data-qnav="' + c.categoryNo + '" aria-expanded="' + (qNavOpen[c.categoryNo] ? 'true' : 'false') + '">' +
           '<span>' + c.categoryNo + ' ' + esc(c.name) + '</span><small>' + list.length + '</small></button><div class="qnav-items"' + (qNavOpen[c.categoryNo] ? '' : ' hidden') + '>';
-        h += '<div class="qcat"><h2>' + c.categoryNo + ' ' + esc(c.name) + '</h2></div>';
+        h += '<div class="qcat"><h2><span class="qcat-no">' + c.categoryNo + '</span>' + esc(c.name) + '</h2></div>';
         list.forEach(function (q) {
           nav += '<button type="button" data-qjump="q' + q.questionId + '"><small>' + esc(q.no) + '</small><span>' + esc(q.question) + '</span></button>';
           var sub = [];
