@@ -23,6 +23,7 @@ const express = require('express');
 const { sendPage } = require('./basePath');
 
 const jq = require('./journalQuery');
+const qq = require('./questionQuery');
 const { parseRakutenCsv } = require('./journalCsv');
 const {
   computePositions, summarizeRealized, valuePosition, realizedByTrade, pnlByCode, EXIT_RULE, bizDaysElapsed, exitRuleHits,
@@ -152,25 +153,51 @@ function vImages(list) {
   });
 }
 
-/** 調べたいこと1件の入力 */
+/** 番号の文字(1-3)を分ける。全角の数字・ハイフンも読む */
+function vNo(v, label = '番号') {
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const m = /^(\d{1,4})-(\d{1,5})$/.exec(String(v).normalize('NFKC').trim().replace(/[‐−–—ー]/g, '-'));
+  if (!m) throw new BadRequest(`${label}は 1-3 の形で入力してください: "${v}"`);
+  return { categoryNo: Number(m[1]), questionNo: Number(m[2]) };
+}
+
+/** 調べたいこと1件の入力。partial は送られた項目だけを見る */
 function questionInput(b, { partial = false } = {}) {
   const q = {};
   const has = (k) => !partial || Object.prototype.hasOwnProperty.call(b, k);
   if (has('question')) q.question = vText(b.question, '調べたいこと', 2000, { required: true });
-  if (has('background')) q.background = vText(b.background, '背景', 4000);
   if (has('codes')) q.codes = vCodes(b.codes);
   if (has('assignee')) q.assignee = vEnum(b.assignee, jq.ASSIGNEES, '担当');
   if (has('priority')) q.priority = vNum(b.priority, '優先度', { min: 1, max: 3, int: true }) || 2;
-  if (partial) {
-    if (has('status')) q.status = vEnum(b.status, jq.Q_STATUSES, '状態');
-    if (has('answer')) q.answer = vText(b.answer, '答え', 100000);
-    if (has('answerRef')) q.answerRef = vText(b.answerRef, '出典', 1000);
-  } else {
+  if (has('categoryNo')) q.categoryNo = b.categoryNo ? vId(b.categoryNo, 'カテゴリーの番号') : null;
+  if (has('parentNo')) q.parentNo = vNo(b.parentNo, 'もとの調査の番号');
+  if (!partial) {
+    q.body = vText(b.body, 'コメント', 100000);
     q.askedDate = vDate(b.askedDate || todayLocal(), '日付');
     q.decisionId = b.decisionId ? vId(b.decisionId, '判断ID') : null;
     q.noteId = b.noteId ? vId(b.noteId, 'メモID') : null;
   }
   return q;
+}
+
+/** コメント1件の入力。partial は送られた項目だけを見る */
+function questionLogInput(b, { partial = false } = {}) {
+  const l = {};
+  const has = (k) => !partial || Object.prototype.hasOwnProperty.call(b, k);
+  if (has('logDate')) l.logDate = vDate(b.logDate, '日付');
+  if (has('status')) l.status = vEnum(b.status, jq.Q_STATUSES, '状態');
+  if (has('body')) l.body = vText(b.body, 'コメント', 100000, { required: true });
+  return l;
+}
+
+/** もとの調査の番号(1-3)を QUESTION_ID にする */
+async function resolveParent(c, q) {
+  if (!('parentNo' in q)) return q;
+  const { parentNo, ...rest } = q;
+  if (!parentNo) return { ...rest, parentId: null };
+  const parentId = await qq.findByNo(c, parentNo);
+  if (!parentId) throw new BadRequest(`もとの調査 ${parentNo.categoryNo}-${parentNo.questionNo} がありません`);
+  return { ...rest, parentId };
 }
 
 /** 判断・メモの保存と一緒に送られた「調べたいこと」(本体の銘柄・日付を引き継ぐ) */
@@ -179,6 +206,14 @@ function inlineQuestions(list, { codes, date }) {
   if (!Array.isArray(list)) throw new BadRequest('questions の形式が不正です');
   if (list.length > 20) throw new BadRequest('一度に書ける調べたいことは20件までです');
   return list.map((b) => questionInput({ codes, askedDate: date, ...b }));
+}
+
+/** 「調べたいこと」の保存で断られた理由を、画面に出せる文にする */
+function questionDbError(e) {
+  if (e instanceof qq.QuestionError) return new BadRequest(e.message);
+  if (e.errorNum === 1) return new BadRequest('同じ名前のカテゴリーがもうあります');
+  if (e.errorNum === 942 || e.errorNum === 904) return new BadRequest('ddl/50_question_log.sql を GD_JQUANTS で流してください');
+  return e;
 }
 
 /** 判断の入力。必須は 判断した日・銘柄コード・本文だけ。partial は送られた項目だけを見る(当日に直すとき) */
@@ -480,7 +515,7 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       const decisionId = await jq.insertDecision(c, d).catch((e) => { throw decisionDbError(e); });
       const questionIds = [];
       for (const q of questions) {
-        questionIds.push(await jq.insertQuestion(c, { ...q, decisionId, noteId: null }, { doCommit: false }));
+        questionIds.push((await qq.insertQuestion(c, { ...q, decisionId, noteId: null })).questionId);
       }
       await c.commit();
       const tagSync = d.action === 'PASS' || d.supersedesId ? await syncTagsSafe(c) : null;
@@ -502,7 +537,7 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       const questions = inlineQuestions(b.questions, { codes: d.code || head.code, date: d.decisionDate || head.decisionDate });
       const questionIds = [];
       for (const q of questions) {
-        questionIds.push(await jq.insertQuestion(c, { ...q, decisionId, noteId: null }, { doCommit: false }));
+        questionIds.push((await qq.insertQuestion(c, { ...q, decisionId, noteId: null })).questionId);
       }
       await c.commit();
       const tagSync = d.action === 'PASS' || head.action === 'PASS' ? await syncTagsSafe(c) : null;
@@ -559,7 +594,7 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       const noteId = await jq.insertNote(c, n);
       const questionIds = [];
       for (const q of questions) {
-        questionIds.push(await jq.insertQuestion(c, { ...q, noteId, decisionId: null }, { doCommit: false }));
+        questionIds.push((await qq.insertQuestion(c, { ...q, noteId, decisionId: null })).questionId);
       }
       await c.commit();
       return { noteId, questionIds };
@@ -576,7 +611,7 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       if (!ok) throw new NotFound(`メモ #${noteId} がありません`);
       const ids = [];
       for (const q of questions) {
-        ids.push(await jq.insertQuestion(c, { ...q, noteId, decisionId: null }, { doCommit: false }));
+        ids.push((await qq.insertQuestion(c, { ...q, noteId, decisionId: null })).questionId);
       }
       await c.commit();
       return ids;
@@ -649,40 +684,84 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
     res.json({ file, ...result });
   }));
 
-  //---------------------------------------------------------- 調べたいこと
+  //---------------------------------------------------------- 調べたいこと(questionQuery.js、ddl/50)
+  /** 接続を取って fn を動かし、最後に commit する。断られた理由は画面に出せる文にする */
+  const withQuestions = async (fn, { commit = true } = {}) => {
+    try {
+      return await db.withConnection(async (c) => {
+        const r = await fn(c);
+        if (commit) await c.commit();
+        return r;
+      });
+    } catch (e) {
+      throw questionDbError(e);
+    }
+  };
+
   router.get('/api/journal/questions', wrap(async (req, res) => {
-    const scope = ['open', 'closed', 'all'].includes(req.query.scope) ? req.query.scope : 'open';
-    const assignee = vEnum(req.query.assignee, jq.ASSIGNEES, '担当', { required: false });
-    const rows = await db.withConnection((c) => jq.fetchQuestions(c, { scope, assignee }));
-    res.json({ count: rows.length, rows });
+    res.json(await withQuestions((c) => qq.fetchAll(c), { commit: false }));
   }));
 
-  // 判断・メモのカードに「調べたいこと n件」を出すための対応表
+  // 判断・メモのカードに「調べたいこと n件」を出すための対応表と、タブに出す件数
   router.get('/api/journal/questions/links', wrap(async (req, res) => {
-    const rows = await db.withConnection((c) => jq.fetchQuestionLinks(c));
-    res.json({ rows });
+    res.json(await withQuestions((c) => qq.fetchLinks(c), { commit: false }));
   }));
 
   router.post('/api/journal/questions', wrap(async (req, res) => {
     const q = questionInput(req.body || {});
-    const id = await db.withConnection(async (c) => {
+    const r = await withQuestions(async (c) => {
       if (q.decisionId && !(await jq.decisionExists(c, q.decisionId))) throw new BadRequest(`判断 #${q.decisionId} がありません`);
       if (q.noteId && !(await jq.noteExists(c, q.noteId))) throw new BadRequest(`メモ #${q.noteId} がありません`);
-      return jq.insertQuestion(c, q);
+      return qq.insertQuestion(c, await resolveParent(c, q));
     });
-    res.status(201).json({ questionId: id });
+    res.status(201).json(r);
   }));
 
   router.put('/api/journal/questions/:id', wrap(async (req, res) => {
     const id = vId(req.params.id, '調べたいことのID');
     const u = questionInput(req.body || {}, { partial: true });
-    const ok = await db.withConnection((c) => jq.updateQuestion(c, id, u, { answeredBy: 'SELF' }));
-    if (!ok) throw new NotFound(`調べたいこと #${id} がありません`);
-    res.json({ questionId: id });
+    const no = await withQuestions(async (c) => qq.updateQuestion(c, id, await resolveParent(c, u)));
+    if (!no) throw new NotFound('その調べたいことがありません');
+    res.json({ questionId: id, no });
   }));
 
-  // Claude の回答(作業フォルダの answers.json)を取り込む。答えが空の行にだけ入れる
-  // 形式: [{ "questionId": 3, "answer": "...", "answerRef": "claude/xxx.md" }, ...]
+  router.post('/api/journal/questions/:id/logs', wrap(async (req, res) => {
+    const id = vId(req.params.id, '調べたいことのID');
+    const l = questionLogInput(req.body || {});
+    const r = await withQuestions((c) => qq.insertLog(c, id, { ...l, kind: 'NOTE' }));
+    if (!r) throw new NotFound('その調べたいことがありません');
+    res.status(201).json(r);
+  }));
+
+  router.get('/api/journal/question-logs/:id/detail', wrap(async (req, res) => {
+    const id = vId(req.params.id, 'コメントのID');
+    const r = await withQuestions((c) => qq.fetchLogDetail(c, id), { commit: false });
+    if (!r) throw new NotFound('そのコメントがありません');
+    res.json(r);
+  }));
+
+  router.put('/api/journal/question-logs/:id', wrap(async (req, res) => {
+    const id = vId(req.params.id, 'コメントのID');
+    const u = questionLogInput(req.body || {}, { partial: true });
+    if (!(await withQuestions((c) => qq.updateLog(c, id, u)))) throw new NotFound('そのコメントがありません');
+    res.json({ logId: id });
+  }));
+
+  router.post('/api/journal/question-categories', wrap(async (req, res) => {
+    const name = vText((req.body || {}).name, 'カテゴリーの名前', 100, { required: true });
+    res.status(201).json({ categoryNo: await withQuestions((c) => qq.insertCategory(c, name)) });
+  }));
+
+  router.put('/api/journal/question-categories/:no', wrap(async (req, res) => {
+    const no = vId(req.params.no, 'カテゴリーの番号');
+    const name = vText((req.body || {}).name, 'カテゴリーの名前', 100, { required: true });
+    if (!(await withQuestions((c) => qq.renameCategory(c, no, name)))) throw new NotFound(`カテゴリー ${no} がありません`);
+    res.json({ categoryNo: no });
+  }));
+
+  // Claude が書いた結果(作業フォルダの answers.json)を取り込む。形式は docs/JOURNAL.md。
+  // 今ある調べたいことは no(1-3)で、新しいものは category と question で指す。
+  // 同じ本文がもう入っている分は飛ばすので、2回押しても増えない。1件でもおかしければ何も入れない
   router.post('/api/journal/questions/import-answers', wrap(async (req, res) => {
     const file = path.join(WORK_DIR, 'answers.json');
     if (!fs.existsSync(file)) throw new BadRequest(`${file} がありません`);
@@ -693,23 +772,43 @@ module.exports = function journalRoutes({ db, onTagsChanged = () => {} }) {
       throw new BadRequest(`answers.json を読めません: ${e.message}`);
     }
     if (!Array.isArray(list)) throw new BadRequest('answers.json は配列にしてください');
-    const items = list.map((x) => ({
-      id: vId(x.questionId, 'questionId'),
-      answer: vText(x.answer, '答え', 100000),
-      answerRef: vText(x.answerRef, '出典', 1000),
-    }));
-    const result = await db.withConnection(async (c) => {
-      let updated = 0;
-      const skipped = [];
+    const items = list.map((x, i) => {
+      const at = `${i + 1}件目`;
+      const no = vNo(x.no, `${at}の no`);
+      if (!Array.isArray(x.logs) || !x.logs.length) throw new BadRequest(`${at}に logs がありません`);
+      const logs = x.logs.map((l) => ({
+        logDate: vDate(l.date, `${at}の日付`),
+        kind: vEnum(l.kind || 'RESULT', qq.KINDS, `${at}の kind`),
+        status: vEnum(l.status || 'DONE', jq.Q_STATUSES, `${at}の状態`),
+        body: vText(l.body, `${at}の本文`, 100000, { required: true }),
+        detail: vText(l.detail, `${at}の条件と表`, 200000),
+        ref: vText(l.ref, `${at}の出典`, 1000),
+      }));
+      return no ? { no, logs } : {
+        logs, categoryNo: vId(x.category, `${at}の category`), question: vText(x.question, `${at}の question`, 2000, { required: true }),
+        codes: vCodes(x.codes), parentNo: vNo(x.parentNo, `${at}の parentNo`),
+        askedDate: logs.map((l) => l.logDate).sort()[0],
+      };
+    });
+    const result = await withQuestions(async (c) => {
+      let questions = 0;
+      let added = 0;
+      let skipped = 0;
       for (const it of items) {
-        if (!it.answer) { skipped.push(it.id); continue; }
-        const ok = await jq.updateQuestion(c, it.id, { answer: it.answer, answerRef: it.answerRef },
-          { answeredBy: 'CLAUDE', onlyEmptyAnswer: true, doCommit: false });
-        if (ok) updated += 1;
-        else skipped.push(it.id);
+        let id = it.no ? await qq.findByNo(c, it.no) : await qq.findByText(c, it.categoryNo, it.question);
+        if (!id && it.no) throw new BadRequest(`調べたいこと ${it.no.categoryNo}-${it.no.questionNo} がありません`);
+        if (!id) {
+          const { logs, ...q } = it;
+          id = (await qq.insertQuestion(c, await resolveParent(c, { ...q, assignee: 'CLAUDE' }))).questionId;
+          questions += 1;
+        }
+        for (const l of it.logs) {
+          if (await qq.hasLog(c, id, l.body)) { skipped += 1; continue; }
+          await qq.insertLog(c, id, l);
+          added += 1;
+        }
       }
-      await c.commit();
-      return { updated, skipped };
+      return { questions, added, skipped };
     });
     res.json({ file, ...result });
   }));

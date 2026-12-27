@@ -515,7 +515,7 @@
       pendingQ.decision = [];
       renderPendingQ('decision');
       loaded.positions = false;   // 保有タブの判断・メモの件数を、次に開いたときに取り直す
-      if (r.questionIds.length) refreshQuestionMeta();
+      if (r.questionIds.length) { refreshQuestionMeta(); loaded.questions = false; }
       f.reset();
       $('decisionMore').open = false;
       f.elements.decisionDate.value = meta.today;
@@ -1079,7 +1079,7 @@
         var r = await api('POST', BASE_PATH + '/api/journal/notes', d);
         flash('メモ #' + r.noteId + ' を保存しました' + (r.questionIds.length ? '(調べたいこと ' + r.questionIds.length + '件)' : ''));
       }
-      if (d.questions.length) refreshQuestionMeta();
+      if (d.questions.length) { refreshQuestionMeta(); loaded.questions = false; }
       loaded.positions = false;
       pendingQ.note = [];
       renderPendingQ('note');
@@ -1171,15 +1171,15 @@
 
   async function refreshQuestionMeta() {
     try {
-      var r = await Promise.all([api('GET', BASE_PATH + '/api/journal/questions/links'), api('GET', BASE_PATH + '/api/journal/questions?scope=open')]);
-      qLinks = r[0].rows;
+      var r = await api('GET', BASE_PATH + '/api/journal/questions/links');
+      qLinks = r.rows;
       var badge = $('qBadge');
-      badge.textContent = r[1].count;
-      badge.hidden = r[1].count === 0;
+      badge.textContent = r.openCount;
+      badge.hidden = r.openCount === 0;
       if (decisionCache.length) renderDecisions(decisionCache);
       if (noteCache.length) renderNotes(noteCache);
     } catch (e) {
-      // 表がまだ無い(ddl/27 未適用)ときも他の画面は動かす
+      // 表がまだ無い(ddl/50 未適用)ときも他の画面は動かす
       $('qBadge').hidden = true;
     }
   }
@@ -1219,6 +1219,7 @@
       });
     });
     var f = $('questionForm');
+    f.elements.askedDate.value = meta.today;
     f.addEventListener('submit', async function (ev) {
       ev.preventDefault();
       var d = formData(f);
@@ -1230,25 +1231,29 @@
       try {
         var r = await api('POST', BASE_PATH + '/api/journal/questions', d);
         setStatus('questionStatus', '');
-        flash('調べたいこと #' + r.questionId + ' を書き留めました');
+        flash('調べたいこと ' + r.no + ' を書き留めました');
+        var cat = f.elements.categoryNo.value;
         f.reset();
+        f.elements.categoryNo.value = cat;
+        f.elements.askedDate.value = meta.today;
         setQLinkCtx(null);
-        loadQuestions();
-        refreshQuestionMeta();
+        await reloadQuestions();
+        showQuestion(r.questionId);
       } catch (e) {
         setStatus('questionStatus', e.message, true);
       }
     });
-    $('qScope').onchange = loadQuestions;
-    $('qAssignee').onchange = loadQuestions;
+    fillSelect($('qStatusSel'), meta.questionStatuses, LABELS.qstatus, false);
+    $('qStatusSel').insertAdjacentHTML('afterbegin', '<option value="" selected>今の状態: すべて</option>');
+    ['qCategory', 'qStatusSel', 'qAssignee'].forEach(function (id) { $(id).onchange = renderQuestions; });
+    $('qSearch').addEventListener('input', renderQuestions);
     $('importAnswersBtn').onclick = async function () {
       setStatus('answersStatus', '取込中…');
       try {
         var r = await api('POST', BASE_PATH + '/api/journal/questions/import-answers');
-        setStatus('answersStatus', r.updated + '件に答えを入れました' +
-          (r.skipped.length ? '(飛ばした問い: #' + r.skipped.join(', #') + '。既に答えがあるか、問いが無い)' : ''));
-        loadQuestions();
-        refreshQuestionMeta();
+        setStatus('answersStatus', r.added + '件のコメント・結果を入れました' + (r.questions ? '(新しい調べたいこと ' + r.questions + '件)' : '') +
+          (r.skipped ? '。もう入っている ' + r.skipped + '件は飛ばしました' : ''));
+        reloadQuestions();
       } catch (e) { setStatus('answersStatus', e.message, true); }
     };
   }
@@ -1268,91 +1273,286 @@
     if (!ctx) { b.hidden = true; } else {
       b.hidden = false;
       b.innerHTML = esc(ctx.label) + ' の問いだけ表示 <button class="link" type="button" id="qFilterClear">解除</button>';
-      $('qFilterClear').onclick = function () { setQFilter(null); loadQuestions(); };
+      $('qFilterClear').onclick = function () { setQFilter(null); renderQuestions(); };
     }
   }
 
-  var questionCache = [];
+  /*
+   * 判断と同じ読み方をする。銘柄名の位置に「調べたいこと」、本文の位置にコメントと結果が入る。
+   * 調べたいことごと: カテゴリー → 調べたいこと → コメント(新しい順)。日付ごと: 日付 → コメント。
+   * 番号(1 / 1-3 / 1-3-2)は DB に保存した番号で、並べ替えや絞り込みでは変わらない。
+   * 「条件と表」は長いので、押したときに1件ずつ取りに行く。
+   */
+  var qData = { categories: [], questions: [] };
+  var qView = 'question';
+  try { if (localStorage.getItem('journal.questionView') === 'date') qView = 'date'; } catch (e) { /* noop */ }
+  var qDetails = {};             // 取ってきた「条件と表」 logId → 文
+  var qOpen = {};                // 「条件と表」を開いている logId
+
   async function loadQuestions() {
-    var scope = qFilterCtx ? 'all' : $('qScope').value;
-    var a = $('qAssignee').value;
     setStatus('questionListStatus', '読み込み中…');
     try {
-      var r = await api('GET', BASE_PATH + '/api/journal/questions?scope=' + scope + (a ? '&assignee=' + a : ''));
-      var rows = r.rows;
-      if (qFilterCtx) {
-        rows = rows.filter(function (q) {
-          return qFilterCtx.decisionId ? q.decisionId === qFilterCtx.decisionId : q.noteId === qFilterCtx.noteId;
-        });
-      }
-      questionCache = rows;
-      setStatus('questionListStatus', rows.length + '件');
-      renderQuestions(rows);
+      qData = await api('GET', BASE_PATH + '/api/journal/questions');
+      qDetails = {};
+      fillCategories();
+      renderQuestions();
+      await Promise.all(Object.keys(qOpen).map(function (id) { return openQDetail(Number(id)); }));
     } catch (e) {
       setStatus('questionListStatus', e.message, true);
       $('questionList').innerHTML = '';
+      $('qNav').innerHTML = '';
     }
   }
+  /** 書いたあとの取り直し。一覧、タブの件数、判断・メモの件数 */
+  function reloadQuestions() { refreshQuestionMeta(); return loadQuestions(); }
 
-  function renderQuestions(rows) {
-    if (!rows.length) {
-      $('questionList').innerHTML = '<p class="empty">該当する調べたいことはありません。</p>';
-      return;
-    }
-    $('questionList').innerHTML = rows.map(function (q) {
-      var closed = q.status === 'DONE' || q.status === 'DROPPED';
-      var links = [];
-      if (q.decisionId) links.push('判断 #' + q.decisionId);
-      if (q.noteId) links.push('メモ #' + q.noteId);
-      return '<div class="qcard' + (closed ? ' closed' : '') + '" data-qid="' + q.questionId + '">' +
-        '<div class="qhead"><span class="id">#' + q.questionId + '</span><span>' + esc(q.askedDate) + '</span>' +
-        '<span class="qstatus ' + q.status + '">' + esc(LABELS.qstatus[q.status]) + '</span>' +
-        '<span class="qwho ' + q.assignee + '">' + esc(LABELS.assignee[q.assignee]) + '</span>' +
-        '<span>優先度 ' + esc(LABELS.priority[q.priority]) + '</span>' +
-        (q.codes.length ? '<span>' + q.codes.map(function (c) { return esc(short(c)); }).join(', ') + '</span>' : '') +
-        (links.length ? '<span>' + links.join(' ・ ') + ' から</span>' : '') + '</div>' +
-        '<div class="qtext">' + esc(q.question) + '</div>' +
-        (q.background ? '<div class="qbg">' + esc(q.background) + '</div>' : '') +
-        (q.answer ? '<div class="qanswer">' + esc(q.answer) +
-          '<span class="qmeta">' + esc(LABELS.assignee[q.answeredBy] || '') + ' ・ ' +
-          (q.answeredAt ? esc(new Date(q.answeredAt).toLocaleString('ja-JP')) : '') +
-          (q.answerRef ? ' ・ 出典: ' + linkify(q.answerRef) : '') + '</span></div>' : '') +
-        '<div class="qactions">' +
-        '<label>状態 <select data-q-status="' + q.questionId + '">' + meta.questionStatuses.map(function (st) {
-          return '<option value="' + st + '"' + (st === q.status ? ' selected' : '') + '>' + esc(LABELS.qstatus[st]) + '</option>';
-        }).join('') + '</select></label>' +
-        '<button class="link" type="button" data-q-assign="' + q.questionId + ':' + (q.assignee === 'SELF' ? 'CLAUDE' : 'SELF') + '">' +
-        (q.assignee === 'SELF' ? 'Claude に頼む' : '自分で調べる') + '</button>' +
-        '<button class="link" type="button" data-q-answer="' + q.questionId + '">' + (q.answer ? '答えを直す' : '答えを書く') + '</button>' +
-        '</div><div class="q-answer-slot"></div></div>';
+  function categoryOptions() {
+    return qData.categories.map(function (c) {
+      return '<option value="' + c.categoryNo + '">' + c.categoryNo + ' ' + esc(c.name) + '</option>';
     }).join('');
   }
-
-  function linkify(ref) {
-    var s = String(ref);
-    if (/^https?:\/\//.test(s)) return '<a href="' + esc(s) + '" target="_blank" rel="noopener">' + esc(s) + '</a>';
-    return esc(s);
+  function fillCategories() {
+    var opts = categoryOptions();
+    var a = $('qCategory'), b = $('questionForm').elements.categoryNo, av = a.value, bv = b.value;
+    a.innerHTML = '<option value="">カテゴリー: すべて</option>' + opts;
+    a.value = av;
+    b.innerHTML = opts;
+    var def = qData.categories.filter(function (c) { return c.isDefault; })[0];
+    b.value = bv || (def ? def.categoryNo : '');
   }
 
-  function openAnswerForm(card, id) {
-    var slot = card.querySelector('.q-answer-slot');
-    if (slot.innerHTML) { slot.innerHTML = ''; return; }
-    var q = questionCache.filter(function (x) { return x.questionId === id; })[0] || {};
-    slot.innerHTML = '<form class="review-form card"><label class="field-label">答え<textarea name="answer" rows="4">' + esc(q.answer || '') + '</textarea></label>' +
-      '<label class="field-label">出典・詳細の置き場所<input type="text" name="answerRef" value="' + esc(q.answerRef || '') + '" placeholder="URL や資料名"></label>' +
-      '<div class="submit-row"><button class="btn primary" type="submit">保存(状態を「答えあり」に)</button><span class="status"></span></div></form>';
+  /** 番号の文字だけなら [1,3,2] の形。文なら null */
+  function parseNo(s) {
+    var v = s.normalize('NFKC').replace(/[‐−–—ー]/g, '-').trim();
+    return /^\d+(-\d+){0,2}-?$/.test(v) ? v.split('-').filter(Boolean).map(Number) : null;
+  }
+
+  function filteredQuestions() {
+    var cat = $('qCategory').value, st = $('qStatusSel').value, who = $('qAssignee').value, text = $('qSearch').value.trim();
+    var no = text && parseNo(text);
+    var words = no ? [] : text.toLowerCase().split(/\s+/).filter(Boolean);
+    return qData.questions.filter(function (q) {
+      if (qFilterCtx) return qFilterCtx.decisionId ? q.decisionId === qFilterCtx.decisionId : q.noteId === qFilterCtx.noteId;
+      if (cat && String(q.categoryNo) !== cat) return false;
+      if (st && q.status !== st) return false;
+      if (who && q.assignee !== who) return false;
+      if (no) return q.categoryNo === no[0] && (no.length < 2 || q.questionNo === no[1]);
+      if (!words.length) return true;
+      var hay = (q.question + ' ' + q.codes.map(short).join(' ') + ' ' + q.logs.map(function (l) { return l.body; }).join(' ')).toLowerCase();
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+  }
+
+  function qStatusHtml(st) { return '<span class="qstatus ' + st + '">' + esc(LABELS.qstatus[st]) + '</span>'; }
+
+  /** コメント・結果の1件。byDate では日付の欄の代わりに、調べたいことを見出しに出す */
+  function logHtml(l, q, byDate) {
+    var open = qOpen[l.logId];
+    return '<div class="dentry qlog' + (byDate ? ' bydate' : '') + (l.kind === 'RESULT' ? ' result' : '') + '" data-log="' + l.logId + '">' +
+      (byDate ? '' : '<div class="dday">' + esc(yearOf(l.logDate)) + '<b>' + esc(mdOf(l.logDate)) + '</b>(' + wdOf(l.logDate) + ')<span class="qno">' + esc(l.no) + '</span></div>') +
+      '<div>' + (byDate ? '<h4><span class="dcode">' + esc(l.no) + '</span> <button class="dname" type="button" data-q-show="' + q.questionId + '">' + esc(q.question) + '</button></h4>' : '') +
+      '<div class="diary">' + (l.kind === 'RESULT' ? '<span class="dact">結果</span>' : '') + esc(l.body) + '</div>' +
+      '<div class="qmeta">' + qStatusHtml(l.status) +
+      (l.hasDetail ? '<button class="link" type="button" data-q-detail="' + l.logId + '" aria-expanded="' + (open ? 'true' : 'false') + '">' + (open ? '閉じる' : '条件と表') + '</button>' : '') +
+      (l.ref ? '<span class="qref">' + refHtml(l.ref) + '</span>' : '') + '</div>' +
+      '<div class="qdetail"' + (open ? '' : ' hidden') + '>' + (open && qDetails[l.logId] ? mdHtml(qDetails[l.logId]) : '') + '</div><div class="qslot"></div></div>' +
+      '<button class="link dmore" type="button" data-q-editlog="' + l.logId + '">直す</button></div>';
+  }
+
+  function renderQuestions() {
+    if (!meta) return;
+    var rows = filteredQuestions();
+    document.querySelectorAll('#qView [data-qview]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.qview === qView ? 'true' : 'false'); });
+    setStatus('questionListStatus', rows.length + '件');
+    var nav = '', h = '';
+    if (qView === 'date') {
+      var days = {};
+      rows.forEach(function (q) { q.logs.forEach(function (l) { (days[l.logDate] = days[l.logDate] || []).push([l, q]); }); });
+      Object.keys(days).sort().reverse().forEach(function (d) {
+        nav += '<button type="button" data-qjump="qd' + d + '"><span>' + esc(yearOf(d) + mdOf(d)) + '(' + wdOf(d) + ')</span><small>' + days[d].length + '</small></button>';
+        h += '<section class="dsect" id="qd' + d + '"><div class="dtitle"><h3 class="big">' + esc(yearOf(d) + mdOf(d)) + '(' + wdOf(d) + ')</h3></div>' +
+          days[d].map(function (x) { return logHtml(x[0], x[1], true); }).join('') + '</section>';
+      });
+    } else {
+      qData.categories.forEach(function (c) {
+        var list = rows.filter(function (q) { return q.categoryNo === c.categoryNo; });
+        // 絞り込んでいないときだけ、まだ何も入っていないカテゴリーも見せる
+        if (!list.length && rows.length !== qData.questions.length) return;
+        nav += '<div class="qnav-cat">' + c.categoryNo + ' ' + esc(c.name) + '</div>';
+        h += '<div class="qcat"><h2>' + c.categoryNo + ' ' + esc(c.name) + '</h2><button class="link" type="button" data-q-rename="' + c.categoryNo + '">名前を変える</button></div>';
+        list.forEach(function (q) {
+          nav += '<button type="button" data-qjump="q' + q.questionId + '"><small>' + esc(q.no) + '</small><span>' + esc(q.question) + '</span></button>';
+          var sub = [];
+          if (q.codes.length) sub.push(q.codes.map(function (x) { return esc(short(x)); }).join(', '));
+          if (q.parentNo) sub.push('もとの調査 <button class="link" type="button" data-q-showno="' + esc(q.parentNo) + '">' + esc(q.parentNo) + '</button>');
+          if (q.decisionId) sub.push('判断 #' + q.decisionId + ' から');
+          if (q.noteId) sub.push('メモ #' + q.noteId + ' から');
+          if (q.assignee === 'CLAUDE' && (q.status === 'OPEN' || q.status === 'DOING')) sub.push('担当 Claude');
+          h += '<section class="dsect" id="q' + q.questionId + '" data-qid="' + q.questionId + '"><div class="dtitle"><span class="dcode">' + esc(q.no) + '</span>' +
+            '<h3>' + esc(q.question) + '</h3>' + qStatusHtml(q.status) + (sub.length ? '<span>' + sub.join(' ・ ') + '</span>' : '') + '</div>' +
+            '<div class="dactions"><button class="link" type="button" data-q-write="' + q.questionId + '">コメントを書く</button>' +
+            '<button class="link" type="button" data-q-edit="' + q.questionId + '">調べたいことを直す</button></div><div class="qslot"></div>' +
+            q.logs.slice().reverse().map(function (l) { return logHtml(l, q, false); }).join('') + '</section>';
+        });
+      });
+      h += '<div class="qcat-add"><button class="link" type="button" data-q-addcat>カテゴリーを足す</button></div>';
+    }
+    $('qNav').innerHTML = nav;
+    $('questionList').innerHTML = h || '<p class="empty">該当する調べたいことはありません。</p>';
+  }
+
+  function setQView(v) {
+    qView = v;
+    try { localStorage.setItem('journal.questionView', v); } catch (e) { /* noop */ }
+    renderQuestions();
+  }
+
+  /** その調べたいことの場所へ送る。絞り込みで出ていなければ、絞り込みを外す */
+  function showQuestion(id) {
+    if (qView !== 'question') setQView('question');
+    if (!$('q' + id)) {
+      ['qCategory', 'qStatusSel', 'qAssignee', 'qSearch'].forEach(function (x) { $(x).value = ''; });
+      setQFilter(null);
+      renderQuestions();
+    }
+    if ($('q' + id)) $('q' + id).scrollIntoView({ block: 'start' });
+  }
+
+  function findQuestion(id) { return qData.questions.filter(function (q) { return q.questionId === id; })[0]; }
+  function findLog(id) {
+    var hit = null;
+    qData.questions.forEach(function (q) { q.logs.forEach(function (l) { if (l.logId === id) hit = l; }); });
+    return hit;
+  }
+
+  async function openQDetail(id) {
+    var entry = document.querySelector('.qlog[data-log="' + id + '"]');
+    if (!entry) return;
+    var btn = entry.querySelector('[data-q-detail]'), box = entry.querySelector('.qdetail');
+    qOpen[id] = 1;
+    box.hidden = false;
+    btn.textContent = '閉じる';
+    btn.setAttribute('aria-expanded', 'true');
+    if (!qDetails[id]) {
+      box.textContent = '読み込み中…';
+      try { qDetails[id] = (await api('GET', BASE_PATH + '/api/journal/question-logs/' + id + '/detail')).detail || ''; } catch (e) { box.textContent = e.message; return; }
+    }
+    box.innerHTML = mdHtml(qDetails[id]);
+  }
+  function toggleQDetail(btn, id) {
+    if (!qOpen[id]) { openQDetail(id); return; }
+    delete qOpen[id];
+    btn.closest('.qlog').querySelector('.qdetail').hidden = true;
+    btn.textContent = '条件と表';
+    btn.setAttribute('aria-expanded', 'false');
+  }
+
+  /** 出典。1行に1つ。会話のURLは「元の会話」というリンクにする */
+  function refHtml(ref) {
+    return String(ref).split('\n').map(function (s) { return s.trim(); }).filter(Boolean).map(function (s) {
+      if (!/^https?:\/\/\S+$/.test(s)) return esc(s);
+      return '<a href="' + esc(s) + '" target="_blank" rel="noopener">' + (/^https:\/\/claude\.ai\/chat\//.test(s) ? '元の会話' : esc(s)) + '</a>';
+    }).join(' ・ ');
+  }
+
+  /** 「条件と表」の書き方のうち、見出し・箇条書き・表・太字だけを形にする。ほかはそのままの文で出す */
+  function mdHtml(text) {
+    function inl(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>'); }
+    function cells(s) { return s.trim().replace(/^\||\|$/g, '').split('|').map(function (x) { return x.trim(); }); }
+    var lines = String(text).replace(/\r/g, '').split('\n'), h = '', i = 0;
+    while (i < lines.length) {
+      var s = lines[i], m;
+      if (!s.trim()) { i++; continue; }
+      if ((m = /^#{1,6}\s+(.*)/.exec(s))) { h += '<h5>' + inl(m[1]) + '</h5>'; i++; continue; }
+      if (/^\s*\|/.test(s) && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1] || '') && lines[i + 1].indexOf('-') >= 0) {
+        var head = cells(s), body = [];
+        for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) body.push(cells(lines[i]));
+        // 1行目が数字の列は、見出しも一緒に右にそろえる
+        var cls = head.map(function (_, k) { return body.length && /^[+\-−±]?[\d,.]+\s*(%|pt|件|円|倍|日分)?$/.test(body[0][k] || '') ? ' class="num-col"' : ''; });
+        var row = function (tag) { return function (r) { return '<tr>' + r.map(function (c, k) { return '<' + tag + (cls[k] || '') + '>' + inl(c) + '</' + tag + '>'; }).join('') + '</tr>'; }; };
+        h += '<div class="qtable"><table><thead>' + row('th')(head) + '</thead><tbody>' + body.map(row('td')).join('');
+        h += '</tbody></table></div>';
+        continue;
+      }
+      if (/^\s*[-*・]\s*\S/.test(s) && !/^\*\*/.test(s)) {
+        h += '<ul>';
+        for (; i < lines.length && /^\s*[-*・]\s*\S/.test(lines[i]) && !/^\*\*/.test(lines[i]); i++) h += '<li>' + inl(lines[i].replace(/^\s*[-*・]\s*/, '')) + '</li>';
+        h += '</ul>';
+        continue;
+      }
+      h += '<p>' + inl(s) + '</p>';
+      i++;
+    }
+    return h;
+  }
+
+  /** 小さい入力欄を開く。同じ欄をもう一度押すと閉じる。save(値) が成功したら一覧を取り直す */
+  function openQForm(slot, key, html, save) {
+    if (slot.dataset.form === key) { slot.innerHTML = ''; slot.dataset.form = ''; return; }
+    slot.dataset.form = key;
+    slot.innerHTML = '<form class="form qform" autocomplete="off">' + html + '<div class="submit-row"><button class="btn primary" type="submit">保存</button>' +
+      '<button class="link" type="button" data-q-cancel>やめる</button><span class="status"></span></div></form>';
     var form = slot.querySelector('form');
+    form.querySelector('[data-q-cancel]').onclick = function () { slot.innerHTML = ''; slot.dataset.form = ''; };
     form.addEventListener('submit', async function (ev) {
       ev.preventDefault();
       var st = form.querySelector('.status');
+      st.className = 'status';
       st.textContent = '保存中…';
       try {
-        await api('PUT', BASE_PATH + '/api/journal/questions/' + id, formData(form));
-        flash('#' + id + ' の答えを保存しました');
-        loadQuestions();
-        refreshQuestionMeta();
+        flash(await save(formData(form)));
+        await reloadQuestions();
       } catch (e) { st.textContent = e.message; st.className = 'status error'; }
     });
+    (form.querySelector('textarea') || form.querySelector('input')).focus({ preventScroll: true });
+  }
+  function options(values, labels, cur) {
+    return values.map(function (v) { return '<option value="' + v + '"' + (String(v) === String(cur) ? ' selected' : '') + '>' + esc(labels[v]) + '</option>'; }).join('');
+  }
+  function logFormHtml(l) {
+    return '<textarea name="body" class="diary" rows="4" required aria-label="コメント">' + esc(l.body) + '</textarea><div class="grid">' +
+      '<label>日付<input type="date" name="logDate" value="' + esc(l.logDate) + '" max="' + meta.today + '" required></label>' +
+      '<label>状態<select name="status">' + options(meta.questionStatuses, LABELS.qstatus, l.status) + '</select></label></div>';
+  }
+  function openLogForm(btn, id) {
+    var l = findLog(id);
+    openQForm(btn.closest('.qlog').querySelector('.qslot'), 'edit', logFormHtml(l), async function (d) {
+      await api('PUT', BASE_PATH + '/api/journal/question-logs/' + id, d);
+      return l.no + ' を直しました';
+    });
+  }
+  function openWriteForm(btn, id) {
+    var q = findQuestion(id);
+    openQForm(btn.closest('.dsect').querySelector('.qslot'), 'write', logFormHtml({ body: '', logDate: meta.today, status: q.status }), async function (d) {
+      return (await api('POST', BASE_PATH + '/api/journal/questions/' + id + '/logs', d)).no + ' を書きました';
+    });
+  }
+  function openQuestionEdit(btn, id) {
+    var q = findQuestion(id);
+    var catLabels = {};
+    qData.categories.forEach(function (c) { catLabels[c.categoryNo] = c.categoryNo + ' ' + c.name; });
+    openQForm(btn.closest('.dsect').querySelector('.qslot'), 'question',
+      '<label class="wide">調べたいこと<input type="text" name="question" value="' + esc(q.question) + '" required></label><div class="grid">' +
+      '<label>カテゴリー<select name="categoryNo">' + options(Object.keys(catLabels), catLabels, q.categoryNo) + '</select><span class="hint">変えると、移った先の新しい番号になります</span></label>' +
+      '<label>関連銘柄<input type="text" name="codes" value="' + esc(q.codes.map(short).join(', ')) + '"></label>' +
+      '<label>もとの調査の番号<input type="text" name="parentNo" value="' + esc(q.parentNo || '') + '" placeholder="1-3"></label>' +
+      '<label>担当<select name="assignee">' + options(meta.assignees, LABELS.assignee, q.assignee) + '</select></label>' +
+      '<label>優先度<select name="priority">' + options([1, 2, 3], LABELS.priority, q.priority) + '</select></label></div>',
+      async function (d) {
+        var no = (await api('PUT', BASE_PATH + '/api/journal/questions/' + id, d)).no;
+        return no === q.no ? no + ' を直しました' : q.no + ' を ' + no + ' に移しました';
+      });
+  }
+
+  async function saveCategory(no) {
+    var cur = no ? qData.categories.filter(function (c) { return c.categoryNo === no; })[0] : null;
+    var name = window.prompt(cur ? 'カテゴリー ' + no + ' の名前' : '足すカテゴリーの名前', cur ? cur.name : '');
+    if (!name || !name.trim() || (cur && name.trim() === cur.name)) return;
+    try {
+      if (cur) await api('PUT', BASE_PATH + '/api/journal/question-categories/' + no, { name: name });
+      else flash('カテゴリー ' + (await api('POST', BASE_PATH + '/api/journal/question-categories', { name: name })).categoryNo + ' を足しました');
+      loadQuestions();
+    } catch (e) { flash(e.message, true); }
   }
 
   //================================================================== 取込
@@ -1612,6 +1812,7 @@
         ? { decisionId: Number(qa[1]), label: '判断 #' + qa[1] }
         : { noteId: Number(qa[1]), label: 'メモ #' + qa[1] };
       showTab('questions');
+      $('questionFormBox').open = true;
       setQLinkCtx(ctx);
       $('questionForm').elements.codes.value = (qa[2] || '').split(',').filter(Boolean).map(short).join(', ');
       $('questionForm').elements.question.focus();
@@ -1623,16 +1824,25 @@
       setQFilter(qf[0] === 'decision'
         ? { decisionId: Number(qf[1]), label: '判断 #' + qf[1] }
         : { noteId: Number(qf[1]), label: 'メモ #' + qf[1] });
-      if (loaded.questions) loadQuestions();
+      setQView('question');
       showTab('questions');
       return;
     }
-    if ((el = t.closest('[data-q-assign]'))) {
-      var qs = el.dataset.qAssign.split(':');
-      try { await api('PUT', BASE_PATH + '/api/journal/questions/' + qs[0], { assignee: qs[1] }); loadQuestions(); } catch (e) { flash(e.message, true); }
+    if ((el = t.closest('[data-qjump]'))) { $(el.dataset.qjump).scrollIntoView({ block: 'start' }); return; }
+    if ((el = t.closest('#qView [data-qview]'))) { setQView(el.dataset.qview); return; }
+    if ((el = t.closest('[data-q-detail]'))) { toggleQDetail(el, Number(el.dataset.qDetail)); return; }
+    if ((el = t.closest('[data-q-write]'))) { openWriteForm(el, Number(el.dataset.qWrite)); return; }
+    if ((el = t.closest('[data-q-edit]'))) { openQuestionEdit(el, Number(el.dataset.qEdit)); return; }
+    if ((el = t.closest('[data-q-editlog]'))) { openLogForm(el, Number(el.dataset.qEditlog)); return; }
+    if ((el = t.closest('[data-q-show]'))) { showQuestion(Number(el.dataset.qShow)); return; }
+    if ((el = t.closest('[data-q-showno]'))) {
+      var want = el.dataset.qShowno;
+      var par = qData.questions.filter(function (q) { return q.no === want; })[0];
+      if (par) showQuestion(par.questionId);
       return;
     }
-    if ((el = t.closest('[data-q-answer]'))) { openAnswerForm(el.closest('.qcard'), Number(el.dataset.qAnswer)); return; }
+    if ((el = t.closest('[data-q-rename]'))) { saveCategory(Number(el.dataset.qRename)); return; }
+    if (t.closest('[data-q-addcat]')) { saveCategory(null); return; }
     if ((el = t.closest('[data-unpick]'))) { pendingImages.splice(Number(el.dataset.unpick), 1); renderThumbs(); return; }
     if ((el = t.closest('[data-edit-note]'))) { startEditNote(Number(el.dataset.editNote)); return; }
     if ((el = t.closest('[data-del-note]'))) {
@@ -1661,17 +1871,6 @@
       try { await api('DELETE', BASE_PATH + '/api/journal/snapshots/' + el.dataset.delSnap); loadOldSnapshots(); } catch (e) { flash(e.message, true); }
       return;
     }
-  });
-
-  document.addEventListener('change', async function (ev) {
-    var el = ev.target.closest && ev.target.closest('[data-q-status]');
-    if (!el) return;
-    try {
-      await api('PUT', BASE_PATH + '/api/journal/questions/' + el.dataset.qStatus, { status: el.value });
-      flash('#' + el.dataset.qStatus + ' を「' + LABELS.qstatus[el.value] + '」にしました');
-      loadQuestions();
-      refreshQuestionMeta();
-    } catch (e) { flash(e.message, true); }
   });
 
   //================================================================== 起動

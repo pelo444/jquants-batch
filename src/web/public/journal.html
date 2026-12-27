@@ -8,7 +8,7 @@
 <!-- ?v= は更新のたびに上げる。静的ファイルはブラウザに1時間キャッシュされるため(server.js の maxAge)、
      上げないと新しいHTMLに古いJSが組み合わさって、新しいボタンが反応しない -->
 <link rel="stylesheet" href="/purchase.css?v=20261224a">
-<link rel="stylesheet" href="/journal.css?v=20261224j">
+<link rel="stylesheet" href="/journal.css?v=20261227a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='3' y='2' width='10' height='12' rx='1.5' fill='none' stroke='%232a78d6' stroke-width='1.6'/%3E%3Cpath d='M5.5 6h5M5.5 9h5' stroke='%232a78d6' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -269,42 +269,58 @@
   <!-- ==================== 調べたいこと ==================== -->
   <section class="pane" id="paneQuestions" hidden>
 
-    <form class="card form" id="questionForm" autocomplete="off">
-      <div class="supersede" id="questionLinkBanner" hidden></div>
-      <label class="wide"><span class="lbl">調べたいこと<span class="req">必須</span></span>
-        <input type="text" name="question" required placeholder="例: キーエンスの受注は前年比でどう動いているか"></label>
-      <label class="wide">なぜ知りたいか・答えをどう使うか
-        <textarea name="background" rows="2" placeholder="例: 押し目買いの理由が「受注は堅調」なので、それが本当か確かめたい"></textarea></label>
-      <div class="grid">
-        <label>関連銘柄<input type="text" name="codes" placeholder="6861, 6954"></label>
-        <label>担当<span class="radios"><label><input type="radio" name="assignee" value="SELF" checked>自分</label>
-          <label><input type="radio" name="assignee" value="CLAUDE">Claude</label></span></label>
-        <label>優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label>
-      </div>
-      <div class="submit-row">
-        <button class="btn primary" type="submit">書き留める</button>
-        <span class="status" id="questionStatus"></span>
-      </div>
-    </form>
+    <details class="card qbox" id="questionFormBox">
+      <summary>調べたいことを書き留める</summary>
+      <form class="form" id="questionForm" autocomplete="off">
+        <div class="supersede" id="questionLinkBanner" hidden></div>
+        <label class="wide"><span class="lbl">調べたいこと<span class="req">必須</span></span>
+          <input type="text" name="question" required placeholder="例: 決算情報を先読みする手立てはないか？"></label>
+        <label class="wide">最初のコメント
+          <textarea name="body" class="diary" rows="3" placeholder="例: これからの決算時期の前に自分なりの予想を立てたい"></textarea></label>
+        <div class="grid">
+          <label>カテゴリー<select name="categoryNo"></select></label>
+          <label>日付<input type="date" name="askedDate" required></label>
+          <label>関連銘柄<input type="text" name="codes" placeholder="6861, 6954"></label>
+          <label>もとの調査の番号<input type="text" name="parentNo" placeholder="1-3"></label>
+          <label>担当<span class="radios"><label><input type="radio" name="assignee" value="SELF" checked>自分</label>
+            <label><input type="radio" name="assignee" value="CLAUDE">Claude</label></span></label>
+          <label>優先度<select name="priority"><option value="1">高</option><option value="2" selected>中</option><option value="3">低</option></select></label>
+        </div>
+        <div class="submit-row">
+          <button class="btn primary" type="submit">書き留める</button>
+          <span class="status" id="questionStatus"></span>
+        </div>
+      </form>
+    </details>
 
-    <div class="card transcribe">
-      <strong>Claude に頼んだもの</strong>
-      <span class="unit">担当を「Claude」にした未完了の問いは、Claude がデータベースから読めます。Claude に「調べたいことを見て」と頼むと、
-        調べた結果を作業フォルダの <code>answers.json</code> に書きます(長いものは project の資料にして出典に名前を入れます)。
-        取り込むと、<strong>答えが空の問いにだけ</strong>入ります(自分で書いた答えは上書きしません)。</span>
+    <details class="card qbox">
+      <summary>Claude の結果を取り込む</summary>
+      <p class="unit">Claude には「1-3 について…」のように番号で頼めます。Claude は結果を作業フォルダの <code>answers.json</code> に書くので、
+        ここで取り込みます。もう入っている結果は飛ばします。</p>
       <div class="filter-row">
-        <button class="btn" id="importAnswersBtn" type="button">Claude の回答を取り込む</button>
+        <button class="btn" id="importAnswersBtn" type="button">結果を取り込む</button>
         <span class="status" id="answersStatus"></span>
       </div>
-    </div>
+    </details>
 
-    <div class="filter-row">
-      <select id="qScope"><option value="open">未完了</option><option value="closed">答えあり・見送り</option><option value="all">すべて</option></select>
-      <select id="qAssignee"><option value="">担当: すべて</option><option value="SELF">自分</option><option value="CLAUDE">Claude</option></select>
-      <span class="supersede" id="qFilterBanner" hidden></span>
-      <span class="status" id="questionListStatus"></span>
+    <div class="diary-bar">
+      <span class="seg" id="qView" role="group" aria-label="並べ方">
+        <button type="button" class="seg-btn" data-qview="question">調べたいことごと</button>
+        <button type="button" class="seg-btn" data-qview="date">日付ごと</button>
+      </span>
+      <div class="filter-row">
+        <select id="qCategory" class="code-select" aria-label="カテゴリーで絞る"></select>
+        <select id="qStatusSel" class="code-select" aria-label="今の状態で絞る"></select>
+        <select id="qAssignee" class="code-select" aria-label="担当で絞る"><option value="">担当: すべて</option><option value="SELF">自分</option><option value="CLAUDE">Claude</option></select>
+        <input type="text" id="qSearch" placeholder="番号か言葉で探す" aria-label="番号か言葉で探す">
+        <span class="supersede" id="qFilterBanner" hidden></span>
+        <span class="status" id="questionListStatus"></span>
+      </div>
     </div>
-    <div id="questionList"></div>
+    <div class="diary-layout">
+      <nav class="diary-nav" id="qNav" aria-label="目次"></nav>
+      <div class="paper" id="questionList"></div>
+    </div>
   </section>
 
   <!-- ==================== 取込 ==================== -->
@@ -360,6 +376,6 @@
 </div>
 <script src="/purchase.js?v=20261224a"></script>
 <script src="/codeLookup.js?v=20261021a"></script>
-<script src="/journal.js?v=20261225b"></script>
+<script src="/journal.js?v=20261227a"></script>
 </body>
 </html>

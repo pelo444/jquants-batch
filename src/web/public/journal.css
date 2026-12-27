@@ -102,7 +102,7 @@ tr.dup td { color: var(--muted); }
 .qinline { border-top: 1px dashed var(--border); padding-top: 8px; }
 .qinline-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
 .qinline-row .qinline-text { flex: 1 1 360px; }
-.qinline-row select, .qinline-row input, #qScope, #qAssignee {
+.qinline-row select, .qinline-row input {
   font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
   background: var(--page); color: var(--text-primary);
 }
@@ -111,14 +111,6 @@ tr.dup td { color: var(--muted); }
   display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 400; color: var(--text-primary);
   background: var(--hover-wash); border-radius: 6px; padding: 4px 8px;
 }
-.qcard {
-  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px;
-  padding: 10px 14px; margin-bottom: 10px; max-width: 980px;
-}
-.qcard.closed { opacity: .72; }
-.qcard .qhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12px; color: var(--text-secondary); }
-.qcard .qtext { font-size: 14px; font-weight: 600; margin: 6px 0 2px; }
-.qcard .qbg { font-size: 12px; color: var(--text-secondary); white-space: pre-wrap; }
 .qstatus { font-size: 11px; border-radius: 3px; padding: 0 6px; border: 1px solid var(--border); }
 .qstatus.OPEN { color: var(--text-primary); }
 .qstatus.DOING { color: var(--series-1); border-color: var(--series-1); }
@@ -126,13 +118,6 @@ tr.dup td { color: var(--muted); }
 .qstatus.DROPPED { color: var(--muted); }
 .qwho { font-size: 11px; font-weight: 600; }
 .qwho.CLAUDE { color: var(--series-1); }
-.qanswer {
-  margin-top: 8px; padding: 8px 10px; border-left: 3px solid var(--good-mark); background: var(--hover-wash);
-  font-size: 13px; white-space: pre-wrap; border-radius: 0 6px 6px 0;
-}
-.qanswer .qmeta { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; white-space: normal; }
-.qactions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 8px; font-size: 12px; }
-.qactions select { font: inherit; font-size: 12px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--page); color: var(--text-primary); }
 .qlinks { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 12px; }
 
 /* 判断フォーム: 銘柄の過去の売買(銘柄コードと行動の間) */
@@ -263,8 +248,9 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
 /* 並べ方は銘柄グループ(/groups)と同じ: 上の表は左右いっぱい、その下(入力の枠・履歴)は左右中央。
    中央の幅も銘柄グループの2列分(572+40+572)に合わせ、中の枠はどれもその幅いっぱいにして左右をそろえる */
 .diary-center { max-width: 1184px; margin: 20px auto 0; }
-#paneNotes, #paneQuestions { width: min(980px, 100% - 40px); margin-left: auto; margin-right: auto; }
-#paneDecisions .form, #paneNotes .form, #paneNotes .transcribe { max-width: none; }
+#paneQuestions { width: min(1184px, 100% - 40px); margin: 20px auto 0; }
+#paneNotes { width: min(980px, 100% - 40px); margin-left: auto; margin-right: auto; }
+#paneDecisions .form, #paneQuestions .form, #paneNotes .form, #paneNotes .transcribe { max-width: none; }
 .diary-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 20px 0 10px; }
 .diary-bar .filter-row { margin: 0; }
 .diary-layout { display: flex; align-items: flex-start; gap: 28px; }
@@ -321,6 +307,30 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
 .dt .dorder { margin-top: 0; }
 /* メモ */
 .nentry { padding: 14px 0 12px; border-bottom: 1px dashed var(--border); }
+/* ---------- 調べたいこと(2026-12-27)。日記の見た目を使い、結果の行だけ背景を付ける ---------- */
+.qbox { margin-bottom: 10px; }
+.qbox > summary { cursor: pointer; font-size: 13px; }
+.qbox[open] > summary { margin-bottom: 10px; }
+.qbox p { margin: 0; }
+.qcat { display: flex; align-items: baseline; gap: 12px; padding-top: 22px; font-size: 12px; }
+.qcat h2 { margin: 0; font-size: 18px; }
+.qcat-add { padding-top: 12px; font-size: 12px; }
+.qnav-cat { padding: 12px 6px 4px; font-size: 12px; color: var(--text-secondary); }
+.diary-nav button small:first-child { flex: 0 0 34px; }
+.qlog { padding: 10px 10px 8px; margin: 6px -10px 0; border-radius: 6px; }
+.qlog.result { background: var(--open-wash); }
+.qno { display: block; color: var(--link); }
+.qmeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 4px; font-size: 12px; color: var(--text-secondary); }
+.qref { overflow-wrap: anywhere; }
+.qref a { color: var(--link); }
+.qdetail { margin-top: 8px; font-size: 13px; line-height: 1.7; }
+.qdetail h5 { margin: 12px 0 4px; font-size: 13px; }
+.qdetail p { margin: 6px 0; }
+.qdetail ul { margin: 4px 0; padding-left: 1.4em; }
+.qtable { overflow-x: auto; margin: 6px 0; }
+.qtable table { width: auto; font-size: 12px; }
+.qtable th, .qtable td { white-space: normal; min-width: 64px; vertical-align: top; }
+.qform { margin: 10px 0; }
 @media (max-width: 900px) {
   .diary-nav { display: none; }
 }
@@ -328,4 +338,11 @@ details.more .more-body { display: flex; flex-direction: column; gap: 10px; marg
   .paper { padding: 0 14px 24px; }
   .dentry, .dentry.bydate { grid-template-columns: minmax(0, 1fr) auto; }
   .dentry .dday { grid-column: 1 / -1; }
+}
+/* 狭い幅では、日付と「直す」を1行目に並べ、本文と表は幅いっぱいに使う */
+@media (max-width: 720px) {
+  .qlog:not(.bydate) .dday { grid-column: 1; }
+  .qlog:not(.bydate) .dmore { grid-column: 2; grid-row: 1; }
+  .qlog:not(.bydate) > div:not(.dday) { grid-column: 1 / -1; }
+  .qno { display: inline; margin-left: 8px; }
 }
